@@ -5,8 +5,8 @@
   "files": [
     {
       "file": "libqemu-arm.dll",
-      "bytes": 64678306,
-      "sha256": "ee6fdf708dbd8267f6a1edb8361fe01d5e93369ab2c0d0927bddfb94d12a7888",
+      "bytes": 64681378,
+      "sha256": "7ce87aa77f6cb7b56a943aa6db09d795c1f93d4911e9f0e1eb06f2fbd676580d",
       "imports": [
         "avcodec-63.dll",
         "avutil-61.dll",
@@ -338,6 +338,34 @@
         "api-ms-win-crt-string-l1-1-0.dll",
         "api-ms-win-crt-utility-l1-1-0.dll",
         "USER32.dll"
+      ]
+    },
+    {
+      "file": "SDL3.dll",
+      "bytes": 4033450,
+      "sha256": "14999b0289da085915de5f3932cee1970d239440a9bf76b665feea75d8772258",
+      "imports": [
+        "ADVAPI32.dll",
+        "GDI32.dll",
+        "libiconv-2.dll",
+        "IMM32.dll",
+        "KERNEL32.dll",
+        "api-ms-win-crt-convert-l1-1-0.dll",
+        "api-ms-win-crt-heap-l1-1-0.dll",
+        "api-ms-win-crt-locale-l1-1-0.dll",
+        "api-ms-win-crt-math-l1-1-0.dll",
+        "api-ms-win-crt-private-l1-1-0.dll",
+        "api-ms-win-crt-runtime-l1-1-0.dll",
+        "api-ms-win-crt-stdio-l1-1-0.dll",
+        "api-ms-win-crt-string-l1-1-0.dll",
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "ole32.dll",
+        "OLEAUT32.dll",
+        "SETUPAPI.dll",
+        "SHELL32.dll",
+        "USER32.dll",
+        "VERSION.dll",
+        "WINMM.dll"
       ]
     }
   ]

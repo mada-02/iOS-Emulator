@@ -111,7 +111,8 @@ closure() {
 step_install() {
     local dlls to
     # The engine's DLLs, plus OpenSSL's libssl, which the proxy (proxy.cpp) and libimobiledevice load.
-    dlls=$(closure "$B/dll/libqemu-arm.dll")
+    # MSYS2's SDL2 is a shim that loads SDL3 as it starts, which no import list shows; without it the engine can't load.
+    dlls="$(closure "$B/dll/libqemu-arm.dll" "$U/SDL3.dll") $U/SDL3.dll"
     for to in "$P/resources" "$P"/build/*/resources; do
         [ -d "$to" ] || continue
         cp "$B/dll/libqemu-arm.dll" $dlls "$B/prefix/bin/libssl-3-x64.dll" "$R/target/x86_64-pc-windows-gnu/release/firmwarekit.exe" "$to/"
