@@ -2,6 +2,20 @@
 
 Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3.6) first. State as of 2026-12-29.
 
+## Where it was left (2026-12-29)
+
+Everything is committed and pushed. 8.4.1 was the last thing finished; 9.3.6's guest tools (problem 1) are next. Nothing about
+it has been tried yet. What is known:
+
+- `serial.log` has no `it_boot` line on 9.3.6 at all, while 8.4.1, prepared the same way, has one ("it_boot: package 36").
+- The preparation log says the job was added: "launchd's job cache: 3 jobs edited, 14 left out, added com.qemu.it-boot.plist,
+  com.qemu.it-typein.plist", and "launchctl: from the restore ramdisk".
+- SpringBoard's job, edited in the same list, does take effect, so launchd reads the list.
+- So look at the job itself first: the entry as 9.x has it (`xpcd.py` on `bin9\cache`, and on a prepared device's cache), then
+  whether 9.x starts `it_boot` and it dies early (a crash report, or launchd's own messages: `launchd` is in `bin9`).
+- Without the agent there's no shell on 9.3.6. The "Trust This Computer?" question can be answered by tapping Trust (about
+  0.29,0.62), after which `--syslog` and `info` should work.
+
 ## What works
 
 | iOS | Prepares | Starts | Touch | Clean shutdown | Wi-Fi |
@@ -70,8 +84,8 @@ minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
 
 Worth knowing: `hsic-debug=0xffff hsic-debug-wlan=0xffff` in the boot arguments makes 5.x's kernel log each step of the chip's
 USB port. On 8.x, `launchctl print system/<job>` (a `shell` request with `"sh":false`) says why a job doesn't start.
-Crash reports are in `/private/var/mobile/Library/Logs/CrashReporter`; the guest agent's `put` and `spawn` can run a small unsigned
-reader for them, which the worker has no command for (a test build got one, and was thrown away).
+Crash reports are in `/private/var/mobile/Library/Logs/CrashReporter`: `crash.ps1` prints the newest, and `sel.py` names the
+selectors used at its addresses.
 
 ## Testing
 
@@ -87,8 +101,28 @@ tools\unlock.ps1 -Device 613 -Tag t -App app1         boots, unlocks, takes shot
 tools\fresh.ps1 -Record 936 -Seconds 300 -Every 60    a first boot with regular screenshots
 tools\now.ps1, stat.ps1                               what's running; how far a device's kernel log is
 tools\prof.py, gdb.py                                 sample a guest started with -gdb (IOS_EMULATOR_ENGINE_ARGS)
+tools\bp.py                                           breakpoints in the guest: arguments, stack and callers (-gdb ... -S)
+tools\replay.ps1 -Id n94ap-12H321 -Resources res1     a failed preparation's install boot again, with the engine's trace events
+tools\agentapp.ps1, then crash.ps1 -Device 841        a throwaway app with raw agent requests; iOS's newest crash report
 tools\xr.py, kfn.py, dsc.py, xpcd.py                  kernels, the shared cache and launchd's list, disassembled
+tools\sel.py, objc.py                                 selectors at a crash's addresses; the EAGL classes' methods, ours or Apple's
 ```
 
 Test devices: 500 (5.0), 511 (5.1.1), 613 (6.1.3), 700 (7.0), 712 (7.1.2), 841 (8.4.1), 900 (9.0), 936 (9.3.6), 90712 (iPhone 4,
 7.1.2). 712, 841 and 936 are from the current build; 700 and 900 must be prepared again (boot argument, SpringBoard's job).
+
+What cost time, so that it doesn't again:
+
+- **One run per device.** A second one, or `fresh.ps1`'s emptying of `state\`, while the first is still stopping ruins the state.
+  `queue.ps1` and `fresh.ps1` wait for it.
+- **Times in a script stretch** when preparations or other devices run beside it: two devices are fine, but add 20 to 30 s to
+  taps and requests. A black screenshot is usually the display asleep, not a failure: press Home first.
+- **The Home button is a number:** `--send 85 "{\"cmd\":\"button\",\"button\":0,\"down\":true}"`, then `false`. "home" is ignored.
+- `Start-Process` breaks JSON with spaces: write the command line into a `.cmd` file, as `crash.ps1` does.
+- In Safari on 7.x, `type` with `\n` doesn't submit: tap Go (0.91,0.95).
+- Test with the files in `resources\` and without MSYS2 on PATH, as a user has them (`appr` in a5-work is such an app).
+- Commits need an identity, which this PC's git doesn't have: take the last commit's (`git log -1 --format='%an'` and `'%ae'`) into
+  `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and the two `GIT_COMMITTER_` ones.
+
+`a5-work\app1` to `app10` and `res1` to `res10` are old test builds and can go; `app`, `appr`, `appx`, `data`, `ipsw`, `cache`, `dec`,
+`bin8` and `bin9` (parts of 8.4.1's and 9.3.6's systems, their shared caches among them) are still of use.
