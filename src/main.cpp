@@ -7,7 +7,7 @@
 //   iOS-Emulator.exe --run <device> [--seconds N] [--screenshot file.png] [--internet] [--no-web-proxy]
 //                    [--tap x,y,t ...] [--swipe x,y,toX,toY,t[,seconds] ...]
 //                    [--request t json ...] [--send t json ...] [--shot t file.png ...]
-//                    [--save-snapshot t name] [--snapshot name] [--load-state name]
+//                    [--save-snapshot t name] [--snapshot name] [--load-state name] [--syslog t file]
 //                                          boots a device without a window (for testing and scripts);
 //                                          --no-web-proxy lets iOS connect to websites itself (proxy.h);
 //                                          --tap/--swipe touch the screen (coordinates 0..1) t seconds after start;
@@ -19,7 +19,8 @@
 //                                          --snapshot starts from a saved machine instead of booting,
 //                                          on a throwaway copy of its disk (worker.h), in seconds;
 //                                          --load-state does the same over the device's real state,
-//                                          like loading a save state in the window
+//                                          like loading a save state in the window;
+//                                          --syslog saves iOS's own log from t seconds after start
 //   iOS-Emulator.exe --catalog [product]   lists the firmwares that can be prepared
 //   iOS-Emulator.exe --prepare <firmware id> [--name N] [--jailbreak] [--ipsw file]
 //                                          prepares a new device (e.g. --prepare n18ap-8C148 --jailbreak)
@@ -35,6 +36,7 @@
 
 #include <shellapi.h>
 
+#include <fstream>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -82,11 +84,12 @@ static int RunCommand(const std::vector<std::string> &args) {
         double at;
         std::string file;
     };
-    std::string name, screenshot, typingProblem, snapshot, loadState, progress;
+    std::string name, screenshot, typingProblem, snapshot, loadState, progress, syslog;
     std::vector<Gesture> gestures;
     std::vector<Command> commands;
     std::vector<Shot> shots;
     int seconds = 60;
+    double syslogAt = 0;   // --syslog: when to ask for the log next
     SessionOptions options;
     for (size_t i = 0; i < args.size(); i++) {
         Gesture g{};
@@ -106,6 +109,9 @@ static int RunCommand(const std::vector<std::string> &args) {
             const double at = atof(args[++i].c_str());
             commands.push_back({at, {{"cmd", "snapshot.save"}, {"name", args[++i]}}, true});
             options.saveSnapshots = true;
+        } else if (args[i] == "--syslog" && i + 2 < args.size()) {
+            syslogAt = atof(args[++i].c_str());
+            syslog = args[++i];
         } else if (args[i] == "--snapshot" && i + 1 < args.size())
             snapshot = args[++i];
         else if (args[i] == "--load-state" && i + 1 < args.size())
@@ -183,6 +189,13 @@ static int RunCommand(const std::vector<std::string> &args) {
                 session.Send(it->json);
             it = commands.erase(it);
         }
+        if (!syslog.empty() && syslogAt >= 0 && elapsed >= syslogAt) {
+            syslogAt = -1;
+            session.Request({{"cmd", "syslog"}, {"on", true}}, [&, elapsed](const Json &reply) {
+                if (!reply.value("ok", false))   // iOS isn't on USB yet: ask again
+                    syslogAt = elapsed + 3;
+            });
+        }
         for (auto it = shots.begin(); it != shots.end();) {
             if (elapsed < it->at || session.FrameWidth() == 0) {
                 ++it;
@@ -216,6 +229,11 @@ static int RunCommand(const std::vector<std::string> &args) {
         std::this_thread::sleep_for(50ms);
     }
     session.Update();
+    if (!syslog.empty()) {
+        std::ofstream file(fs::path(Widen(syslog)), std::ios::binary);
+        for (const auto &line : session.syslog)
+            file << line << "\n";
+    }
     if (!session.syslog.empty()) {   // the end of the device log, if it was captured
         Print("Last lines of the system log:");
         for (size_t i = session.syslog.size() > 10 ? session.syslog.size() - 10 : 0; i < session.syslog.size(); i++)

@@ -91,10 +91,6 @@ bool NeedsBootrom(const std::string &board) {
     return family == Family::S5L8900 || family == Family::S5L8720;
 }
 
-bool HasNetwork(const std::string &board) { return BoardFamily(board) != Family::A5; }
-
-bool HasSaveStates(const std::string &board) { return BoardFamily(board) != Family::A5; }
-
 bool Experimental(const std::string &board) { return board == "n94ap"; }
 
 std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &options) {
@@ -181,13 +177,6 @@ std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &
         option("headphones", "on");
 
     std::vector<std::string> args = {"iOS-Emulator", "-M", machine};
-    if (family == Family::A5) {
-        // The A5's two cores, each on a host thread. No network: the 4S's Wi-Fi isn't emulated.
-        args.insert(args.end(), {"-smp", "2", "-accel", "tcg,cross-page-chain=on"});
-        args.insert(args.end(), {"-display", "none", "-no-shutdown", "-audio", "driver=none", "-serial",
-                                 "file:" + file(state / "serial.log")});
-        return args;
-    }
     // Wi-Fi through QEMU's user-mode network. restrict=on blocks all traffic; the UI's internet
     // switch flips it live (qemu_ios_ui_net_restrict). lan=off keeps the guest off your LAN.
     std::string netdev = std::string("user,id=wifi0,lan=off,restrict=") + (options.internet ? "off" : "on");
@@ -199,8 +188,12 @@ std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &
             netdev += c == ',' ? std::string(",,") : std::string(1, c);
     }
     args.insert(args.end(), {"-netdev", netdev});
-    // Faster code translation: iOS never rewrites code pages in place, so jumps can be chained.
-    args.insert(args.end(), {"-accel", "tcg,cross-page-chain=on,indirect-cache=on"});
+    // Faster code translation: iOS never rewrites code pages in place, so jumps can be chained. The
+    // indirect-jump cache is for one core only; the A5 has two, each on a host thread.
+    if (family == Family::A5)
+        args.insert(args.end(), {"-smp", "2", "-accel", "tcg,cross-page-chain=on"});
+    else
+        args.insert(args.end(), {"-accel", "tcg,cross-page-chain=on,indirect-cache=on"});
     if (family == Family::S5L8720)
         args.insert(args.end(), {"-m", "128M"});
     if (family == Family::S5L8900)

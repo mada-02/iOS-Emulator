@@ -104,6 +104,8 @@ struct Lockdown {
         lockdownd_error_t error = lockdownd_client_new_with_handshake(device, &client, kLabel);
         if (error == LOCKDOWN_E_PASSWORD_PROTECTED)
             throw std::runtime_error("Unlock the device first: iOS won't pair with a computer while locked.");
+        if (error == LOCKDOWN_E_PAIRING_DIALOG_RESPONSE_PENDING)   // iOS 7 and later
+            throw std::runtime_error("iOS is asking whether to trust this computer. Tap Trust on its screen, then try again.");
         if (error != LOCKDOWN_E_SUCCESS)
             throw std::runtime_error(std::string("Couldn't talk to iOS (lockdown: ") + lockdownd_strerror(error) + ")");
     }
