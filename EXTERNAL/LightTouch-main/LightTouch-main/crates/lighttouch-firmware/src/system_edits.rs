@@ -3,7 +3,7 @@
 //! volumes (build_k48). Swift's SystemEdits/SystemEdits.swift, over the in-memory editor instead of a mount:
 //!
 //!   system.img  the IPSW rootfs, grown to partition 1; rw fstab; SpringBoard env (GL CoreAnimation or
-//!               CA_ENABLE_OGL=0) + stdio on /dev/console; [appsync] libappsync.dylib injected into installd;
+//!               CA_ENABLE_OGL=0) + stdio on /dev/console (before 8.x); [appsync] libappsync.dylib injected into installd;
 //!               [ca_ogl] the GL front end as OpenGLES.framework/OpenGLES (+ dyld's override switch: OpenGLES is
 //!               cached); [web_proxy] the PAC; the guest helpers; storage_mounter loads it_msmquiet; BTServer
 //!               Disabled (unless the machine answers its HCI, and then on jailbroken iOS 4 BlueTool loses its sandbox
@@ -426,8 +426,12 @@ pub fn build_k48(
         for (k, v) in &env {
             e.insert(k.to_string(), Value::String(v.to_string()));
         }
-        job.insert("StandardOutPath".into(), "/dev/console".into());
-        job.insert("StandardErrorPath".into(), "/dev/console".into());
+        // What it prints goes to the serial log. 8.x's launchd opens the file as the job's user, mobile, who may not:
+        // SpringBoard never started (exit code 78, EX_CONFIG).
+        if product_major < 8 {
+            job.insert("StandardOutPath".into(), "/dev/console".into());
+            job.insert("StandardErrorPath".into(), "/dev/console".into());
+        }
         Ok(())
     })?;
     // it_typein, before the jailbreak, which makes it a Substrate extension where it brings Substrate (3.x to 6.x)

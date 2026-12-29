@@ -1651,6 +1651,8 @@ __attribute__((visibility("default")))
 - (NSUInteger)APIs { return _api; }
 /* 5.x OpenCL's: libGFXShared state, which this front end never makes. */
 - (void *)getGLIShared { refused("eagl:", "getGLIShared", ~0u); return 0; }
+- (void)setDebugLabel:(id)label { (void)label; }
+- (id)debugLabel { return 0; }
 - (void)dealloc
 {
     if (_private) GLESDestroySharegroup(_private);
@@ -1805,6 +1807,12 @@ __attribute__((visibility("default")))
 /* The stock engines keep a few of these for their own rendering; none changes what the host draws. */
 - (BOOL)setParameter:(unsigned)pname to:(const int *)value { (void)pname; (void)value; return 1; }
 - (BOOL)getParameter:(unsigned)pname to:(int *)value { (void)pname; (void)value; return 0; }
+
+/* 7.x and 8.x's: a name for Xcode's debugger, and a second thread for the stock engine's own work. */
+- (void)setDebugLabel:(id)label { (void)label; }
+- (id)debugLabel { return 0; }
+- (void)setMultiThreaded:(BOOL)on { (void)on; }
+- (BOOL)isMultiThreaded { return 0; }
 
 /* 5.x: {GC, this firmware's dispatch table} (fe_macro); 6.x's QuartzCore asks with a lower-case g. */
 - (void *)GetMacroContextPrivate { return fe_macro(_private->gc, &_private->macro); }

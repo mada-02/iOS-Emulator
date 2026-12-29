@@ -152,16 +152,18 @@ pub fn seed(
     let ios3 = build.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().unwrap_or(0) >= 7;
     if let Some(bytes) = typein.filter(|_| ios3 && volume.exists(TYPEIN_PATH)) {
         let target = format!("/{TYPEIN_PATH}");
-        man.files.retain(|f| f.name != TYPEIN_HOOK);
-        man.files.push(ga::File {
-            name: TYPEIN_HOOK.to_string(),
-            mode: "755".to_string(),
-            size: bytes.len() as i64,
-            sha256: sha256_hex(bytes),
-        });
+        replace_file(&mut man, &mut entries, TYPEIN_HOOK, bytes.to_vec());
         man.hooks.retain(|h| h.target != target);
         man.hooks.push(ga::Hook { file: TYPEIN_HOOK.to_string(), target, respring: true });
-        entries.insert(format!("{family}/{TYPEIN_HOOK}"), bytes.to_vec());
+    }
+    if gles && major >= 12 {
+        // The guest tools' OpenGLES, already on the volume, has what iOS 8 and 9 added (contrib/gles-public add_names.py
+        // and add_methods.py); iOS 7's package would put its own older build back.
+        let target = format!("/{}", fitcheck::OPENGLES);
+        if let Some(hook) = man.hooks.iter().find(|h| h.target == target).map(|h| h.file.clone()) {
+            let front_end = volume.read(fitcheck::OPENGLES)?;
+            replace_file(&mut man, &mut entries, &hook, front_end);
+        }
     }
 
     let gl_targets = ga::gl_targets();
@@ -299,6 +301,18 @@ pub fn seed(
             jobs,
         },
     ))
+}
+
+/// The package's file `name` with other contents, in its manifest and its payload.
+fn replace_file(man: &mut Manifest, entries: &mut HashMap<String, Vec<u8>>, name: &str, bytes: Vec<u8>) {
+    man.files.retain(|f| f.name != name);
+    man.files.push(ga::File {
+        name: name.to_string(),
+        mode: "755".to_string(),
+        size: bytes.len() as i64,
+        sha256: sha256_hex(&bytes),
+    });
+    entries.insert(format!("{}/{name}", man.family), bytes);
 }
 
 fn last_component(p: &str) -> &str {

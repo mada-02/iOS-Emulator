@@ -102,10 +102,8 @@ def add_names(image, existing, new):
     return bytes(out) + signature(bytes(out), "OpenGLES")
 
 
-def main():
-    if len(sys.argv) < 4:
-        raise SystemExit(__doc__)
-    path, existing, new = sys.argv[1], sys.argv[2], sys.argv[3:]
+def edit_armv7(path, edit):
+    """The fat file `path` with its armv7 slice replaced by edit(slice)."""
     with open(path, "rb") as f:
         fat = bytearray(f.read())
     if fat[:4] != b"\xca\xfe\xba\xbe":
@@ -114,10 +112,16 @@ def main():
     cpu, subtype, offset, size, _ = struct.unpack_from(">5I", fat, last)
     if (cpu, subtype) != (12, 9) or offset + size != len(fat):
         raise SystemExit(f"{path}: the armv7 slice isn't the last one")
-    image = add_names(bytes(fat[offset:]), existing, new)
+    image = edit(bytes(fat[offset:]))
     struct.pack_into(">I", fat, last + 12, len(image))
     with open(path, "wb") as f:
         f.write(fat[:offset] + image)
+
+
+def main():
+    if len(sys.argv) < 4:
+        raise SystemExit(__doc__)
+    edit_armv7(sys.argv[1], lambda image: add_names(image, sys.argv[2], sys.argv[3:]))
 
 
 if __name__ == "__main__":

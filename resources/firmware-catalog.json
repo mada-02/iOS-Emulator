@@ -12018,7 +12018,7 @@
   "version": "8.4.1",
   "build": "12H321",
   "released": "2015-08-13",
-  "status": "untested",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/ios8.4.1/031-31129-20150812-751A3CB8-3C8F-11E5-A8A5-A91A3A53DB92/iPhone4,1_8.4.1_12H321_Restore.ipsw", "sha1": "0858ce92863751e3f1b750b5ee3cc3e44800a52d", "bytes": 1560654758},
   "keys": {
    "rootfs": {"file": "058-24033-023.dmg", "key": "8fd9823be521060b9160272962fc2f65520de7b5ab55fe574953997e3ee5306d7bab5e02"},

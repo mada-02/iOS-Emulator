@@ -38,6 +38,9 @@ pub const INSTALL_DONE: &str = "it_install: done";
 /// Added to every boot's arguments: no watchdog (AppleARMWatchDogTimer). 8.x and 9.x restart when the system's daemons
 /// don't report within two minutes, which the first boot's data migration takes longer than on an emulated CPU.
 const WATCHDOG_OFF: &str = "wdt=-1";
+/// And from 7.x on: its Wi-Fi driver frames everything on USB in a newer header unless told the chip's firmware is old
+/// (AppleBCMWLANBusInterfaceHSIC). The engine's chip speaks the older protocol, the only one 5.x and 6.x know.
+const WIFI_OLD_FIRMWARE: &str = "wlan.hsic.oldfw=1";
 /// The data volume's seed: what firmwarekit's bake puts on the data volume, which the install boot copies in. Room
 /// for the jailbreak's /private/var (Cydia's stash) too; the file is sparse.
 const SEED_BYTES: u64 = 1 << 30;
@@ -192,7 +195,10 @@ impl Board for N94Board {
 
     fn boot_files(&mut self, c: &mut Context) -> Result<()> {
         let ident = self.ident.as_ref().ok_or_else(|| filled("the identity"))?;
-        let args = format!("{} {WATCHDOG_OFF}", k48_recipe::boot_args(c.cydia.is_some()));
+        let mut args = format!("{} {WATCHDOG_OFF}", k48_recipe::boot_args(c.cydia.is_some()));
+        if c.e().major() >= 7 {
+            args += &format!(" {WIFI_OLD_FIRMWARE}");
+        }
         let kernel = read(&c.dec_file("kernelcache.mach")?)?;
         fitcheck::check_boot_args(&c.fit, Some(&kernel), &args)?;
         let mut boot_kernel = None;
