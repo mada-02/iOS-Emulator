@@ -246,7 +246,7 @@ struct USBDevice {
 
     int32_t state;
     uint8_t setup_buf[8];
-    uint8_t data_buf[4096];
+    uint8_t data_buf[16384];    /* what iOS 5.x's Wi-Fi driver offers for an answer (bcm43xx_usb.c) */
     int32_t remote_wakeup;
     int32_t setup_state;
     int32_t setup_len;

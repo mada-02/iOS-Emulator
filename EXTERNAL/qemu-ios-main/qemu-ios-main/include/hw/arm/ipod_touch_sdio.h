@@ -164,6 +164,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(IPodTouchSDIOState, IPOD_TOUCH_SDIO)
 #define CDC_OFF_STATUS      12
 #define CDC_DCMD_ERROR      0x01
 #define CDC_DCMD_SET        0x02
+#define BCME_UNSUPPORTED    (-23)           /* the status of a command the firmware doesn't have */
 
 #define WLC_GET_VAR         262
 #define WLC_SET_VAR         263

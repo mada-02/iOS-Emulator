@@ -679,6 +679,14 @@ static void sdpcm_handle_cdc(IPodTouchSDIOState *s, const uint8_t *cdc,
     if (hdrlen >= CDC_HDRLEN_STATUS) {
         stl_le_p(reply + CDC_OFF_STATUS, 0);       /* the command succeeded */
     }
+    if (s->usb_send && cmd == WLC_SET_VAR && g_str_equal(iovar, "tlv")) {
+        /*
+         * Transmit flow control (propTxStatus): the driver would hold every frame until the firmware grants it credit,
+         * which this one never does. Refused, it sends without (7.x's enablePropTxStatus checks for this error).
+         */
+        stl_le_p(reply + 8, flags | CDC_DCMD_ERROR);
+        stl_le_p(reply + CDC_OFF_STATUS, (uint32_t)BCME_UNSUPPORTED);
+    }
 
     /* A few gets have to carry something believable once the model claims to
      * be associated - an all-zero BSSID reads as "not associated". */

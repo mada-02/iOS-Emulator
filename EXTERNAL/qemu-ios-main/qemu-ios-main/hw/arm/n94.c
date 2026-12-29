@@ -79,6 +79,7 @@ struct N94MachineState {
     ARMCPU *cpus[N94_MAX_CPUS];
     MemoryRegion dram;
     MemoryRegion dram_lo;                /* DRAM's first page at PA 0 (the kernel's reset-vector page) */
+    MemoryRegion usb_sram;
     DeviceState *aic;
     DeviceState *pmgr;
     DeviceState *gpio;
@@ -1027,6 +1028,8 @@ static void n94_init(MachineState *machine)
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_USB_EHCI_BASE);
         sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_USB_EHCI));
+        memory_region_init_ram(&s->usb_sram, NULL, "n94.usb-sram", S5L8940_USB_SRAM_SIZE, &error_fatal);
+        memory_region_add_subregion(sysmem, S5L8940_USB_SRAM_BASE, &s->usb_sram);
         n94_add_wifi(s, dev);
 
         for (i = 0; i < 2; i++) {

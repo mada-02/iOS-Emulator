@@ -1338,6 +1338,15 @@ static void ehci_execute_complete(EHCIQueue *q)
     }
 }
 
+/* Why a transfer could not start: the controller is reset after it, which the guest does not expect. */
+static void ehci_report_qtd(EHCIPacket *p, const char *why)
+{
+    fprintf(stderr, "ehci: %s: device %d ep %d pid 0x%02x, qh 0x%08x qtd 0x%08x token 0x%08x, "
+            "buffers 0x%08x 0x%08x 0x%08x 0x%08x 0x%08x\n", why, p->queue->dev->addr,
+            get_field(p->queue->qh.epchar, QH_EPCHAR_EP), ehci_get_pid(&p->qtd), p->queue->qhaddr, p->qtdaddr,
+            p->qtd.token, p->qtd.bufptr[0], p->qtd.bufptr[1], p->qtd.bufptr[2], p->qtd.bufptr[3], p->qtd.bufptr[4]);
+}
+
 /* 4.10.3 returns "again" */
 static int ehci_execute(EHCIPacket *p, const char *action)
 {
@@ -1356,6 +1365,7 @@ static int ehci_execute(EHCIPacket *p, const char *action)
     if (get_field(p->qtd.token, QTD_TOKEN_TBYTES) > BUFF_SIZE) {
         ehci_trace_guest_bug(p->queue->ehci,
                              "guest requested more bytes than allowed");
+        ehci_report_qtd(p, "transfer too long");
         return -1;
     }
 
@@ -1376,6 +1386,7 @@ static int ehci_execute(EHCIPacket *p, const char *action)
         usb_packet_setup(&p->packet, p->pid, ep, 0, p->qtdaddr, spd,
                          (p->qtd.token & QTD_TOKEN_IOC) != 0);
         if (usb_packet_map(&p->packet, &p->sgl)) {
+            ehci_report_qtd(p, "buffer can't be mapped");
             qemu_sglist_destroy(&p->sgl);
             return -1;
         }
@@ -1683,7 +1694,14 @@ static EHCIQueue *ehci_state_fetchqh(EHCIState *ehci, int async)
     }
 #endif
 
-    if (q->qh.token & QTD_TOKEN_HALT) {
+    if (!async && !get_field(q->qh.epcap, QH_EPCAP_SMASK)) {
+        /*
+         * No microframe to run in (the S-mask). The EHCI spec leaves this undefined, but iOS 8 counts on it not running:
+         * it keeps such placeholders in the list, with no transfer behind them (a next pointer of 0).
+         */
+        ehci_set_state(ehci, async, EST_HORIZONTALQH);
+
+    } else if (q->qh.token & QTD_TOKEN_HALT) {
         ehci_set_state(ehci, async, EST_HORIZONTALQH);
 
     } else if ((q->qh.token & QTD_TOKEN_ACTIVE) &&

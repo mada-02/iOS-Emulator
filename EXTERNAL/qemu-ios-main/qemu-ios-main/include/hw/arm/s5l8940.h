@@ -127,6 +127,9 @@ bool s5l8940_iop_io_failed(void);
 #define S5L8940_AE2_PWR_BASE     0x341a0000
 #define S5L8940_AE2_CFG_BASE     0x341c1000
 #define S5L8940_AE2_SRAM_BASE    0x34000000
+/* The on-chip SRAM's last 64 KiB, which the DT doesn't give the AE2 (sram-available): 5.x's EHCI keeps its lists there. */
+#define S5L8940_USB_SRAM_BASE    0x34030000
+#define S5L8940_USB_SRAM_SIZE    0x00010000
 #define S5L8940_IRQ_AE2          97
 
 /* I2C controller (hw/arm/s5l8940_i2c.c): MMIO 0 (0x1000), sysbus IRQ 0, child bus "i2c". */

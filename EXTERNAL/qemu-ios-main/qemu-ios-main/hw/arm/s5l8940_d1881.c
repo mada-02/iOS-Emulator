@@ -9,6 +9,8 @@
  *   0x0e-0x14  IRQ_MASK_A..G, 1 = masked (start writes ff 5f ff ff ...).
  *   0x30-0x3f  the part's own GPIOs, one register each; bit 1 is an output's level. The machine wires 0xa,
  *              the Wi-Fi chip's reset (gpio-out "gpio" 0-15).
+ *   0x61-0x6b  the first eleven GPIOs again: the platform function 'GPIO' (10B329 0x80aed47c) sets bit 1
+ *              here once iOS runs, so this is where a driver pulses the Wi-Fi chip's reset.
  *   0x43       ADC control: channel in [4:0], 0x20 starts a conversion (the
  *              driver also sets 0x40/0x80 for some channels), cleared after.
  *   0x44-0x45  ADC result: [3:0] of 0x44 are the low nibble, 0x45 the high
@@ -68,6 +70,8 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8940D1881State, S5L8940_D1881)
 #define D1881_GPIO          0x30        /* 16 of them */
 #define D1881_GPIO_COUNT    16
 #define D1881_GPIO_HIGH     0x02
+#define D1881_GPIO_FN       0x61        /* the same pins, as the 'GPIO' function sets them */
+#define D1881_GPIO_FN_COUNT 11
 #define D1881_ADC_CTRL      0x43
 #define D1881_ADC_START     0x20
 #define D1881_ADC_RES_L     0x44
@@ -190,6 +194,8 @@ static int d1881_send(I2CSlave *i2c, uint8_t data)
         d1881_adc_start(s, data);
     } else if (s->ptr >= D1881_GPIO && s->ptr < D1881_GPIO + D1881_GPIO_COUNT) {
         qemu_set_irq(s->gpio[s->ptr - D1881_GPIO], !!(data & D1881_GPIO_HIGH));
+    } else if (s->ptr >= D1881_GPIO_FN && s->ptr < D1881_GPIO_FN + D1881_GPIO_FN_COUNT) {
+        qemu_set_irq(s->gpio[s->ptr - D1881_GPIO_FN], !!(data & D1881_GPIO_HIGH));
     } else if (s->ptr >= D1881_IRQ_MASK_A && s->ptr < D1881_IRQ_MASK_A + D1881_EVENT_COUNT) {
         d1881_update_irq(s);
     }
