@@ -170,6 +170,25 @@ impl DeviceTree {
         self.reparse()
     }
 
+    /// Clears bit 31 of every property's length: the IPSW's mark for the values iBoot is to fill, which it clears as it
+    /// hands the tree over. 9.x's kernel no longer masks it off, and walks out of the tree on the first one.
+    pub fn clear_marks(&mut self) {
+        // over the bytes: `props` leaves out nodes another one shadows
+        fn node(data: &mut [u8], start: usize) -> usize {
+            let (props, children) = (u32le(data, start), u32le(data, start + 4));
+            let mut at = start + 8;
+            for _ in 0..props {
+                data[at + 35] &= 0x7f;
+                at += 36 + pad4(u32le(data, at + 32) as usize);
+            }
+            for _ in 0..children {
+                at = node(data, at);
+            }
+            at
+        }
+        node(&mut self.data, 0); // parsed already, so it can't run past the end
+    }
+
     pub fn rename(&mut self, path: &str, old: &str, new: &str) -> Result<()> {
         let s = self
             .props

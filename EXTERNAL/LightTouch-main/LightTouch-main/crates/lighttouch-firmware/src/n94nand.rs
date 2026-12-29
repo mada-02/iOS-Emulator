@@ -116,7 +116,7 @@ impl Geometry {
 
 // ---- the partition table in the boot blocks (IOFlashStorage-664.13.12's nand_part_core) ---------------------------
 //
-// A 1536-byte boot page in pages 0 and 1 of block 0 of every chip: 'ndrG', version 1.9, the geometry, a cemetery, the
+// A 1536-byte boot page in pages 0 and 1 of block 0 of every chip: 'ndrG', version 1.9 (0.9 on 5.x), the geometry, a cemetery, the
 // spares ('rAps') and substitutions ('sbus') the pool partitions live in, and 32 entries laid out as the kernel's PPN
 // format string "slice:boot:1 pool:plog:4:1 pool:nvrm:2:3 flex:firm:2:s:/:firmware-min-capacity bulk:fsys info:scfg
 // info:diag info:fbbt" builds them. The guards are the Fletcher-16 of the bytes before them.
@@ -193,10 +193,13 @@ fn put32(page: &mut [u8], at: usize, v: u32) {
     page[at..at + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-fn build_ptab(g: &Geometry) -> Vec<u8> {
+/// `ios`: the firmware's major version. IOFlashStorage-566 (5.x) refuses a table whose major version isn't its own 0,
+/// 6.x on one that isn't 1; the layout is the same.
+fn build_ptab(g: &Geometry, ios: u32) -> Vec<u8> {
+    let version = if ios < 6 { 0u32 } else { 1 };
     let mut page = vec![0u8; BOOT_PAGE_BYTES as usize];
     page[0..4].copy_from_slice(b"ndrG");
-    for (i, v) in [1u32, 9, 1, 0].iter().enumerate() {
+    for (i, v) in [version, 9, 1, 0].iter().enumerate() {
         put32(&mut page, 8 + 4 * i, *v);
     }
     let geo = [0, 0, 1, g.chips(), g.blocks_per_ce(), PAGES_PER_BLOCK, PAGE_BYTES / 512, META_BYTES];
@@ -241,11 +244,11 @@ fn build_ptab(g: &Geometry) -> Vec<u8> {
     page
 }
 
-/// A new page store in `dir`: geometry.json and the chip files, everything erased but the partition table.
-pub fn write_store(dir: &Path, g: &Geometry) -> Result<()> {
+/// A new page store in `dir` for iOS `ios`: geometry.json and the chip files, everything erased but the partition table.
+pub fn write_store(dir: &Path, g: &Geometry, ios: u32) -> Result<()> {
     std::fs::create_dir_all(dir)?;
     std::fs::write(dir.join("geometry.json"), crate::lock::pretty(&g.json()))?;
-    let ptab = build_ptab(g);
+    let ptab = build_ptab(g, ios);
     let stride = g.stride() as usize;
     let mut record = vec![0xffu8; stride];
     record[..ptab.len()].copy_from_slice(&ptab);

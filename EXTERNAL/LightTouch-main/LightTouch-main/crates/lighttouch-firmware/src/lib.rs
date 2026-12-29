@@ -10,6 +10,7 @@
 //!   udif       DMG images, the rootfs volume out of its partition map
 //!   hfs        HFS+/HFSX volumes: read, edit and commit without a mount; grow; format
 //!   plistedit  property lists edited inside a volume, format kept
+//!   launchd_cache  the job list iOS 8 and later's launchd reads, made to agree with the LaunchDaemons folder
 //!   fitcheck   proof that a guest piece fits the firmware (Mach-O, the shared cache);  shared_cache  dyld's cache
 //!   macho      32-bit ARM Mach-O: slices, load commands, symbols;  sandbox_patch  sb_evaluate located (jailbreak)
 //!   activation lockdownd activated, ad hoc re-signing, the helpers' signature checks
@@ -49,6 +50,7 @@ pub mod k48nand_check;
 pub mod k48nand_image;
 pub mod kboot;
 pub mod keyboards;
+pub mod launchd_cache;
 pub mod lock;
 pub mod lzss;
 pub mod macho;

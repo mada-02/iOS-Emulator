@@ -78,6 +78,31 @@ fn a5_clocks() -> Vec<u32> {
     c
 }
 
+/// arm-io/pmgr's CPU voltage states on the A5, as iBoot-1940 fills them (11D257 0x9ff1fca4): each state's clock period
+/// in ns (16.16) for voltage-states1, and its clock (the PLL << 28, the divider) for cpu-clk-cfgs: PLL1 (1 GHz) / 2,
+/// PLL2 (800 MHz) and PLL1. The periods are the ones 5.x's IPSW already carries. 7.x on takes a zero period as the
+/// end of the list, and its IOStateReporter panics on a performance domain with no states.
+const A5_CPU_STATES: [(u32, u32); 3] = [(0x20000, 0x1000_0002), (0x14000, 0x2000_0001), (0x10000, 0x1000_0001)];
+
+/// Fills A5_CPU_STATES where the IPSW left zeros. voltage-states1 is a word per state up to 6.x, a (period, voltage)
+/// pair from 7.0 (iBoot writes 0 for the voltage: the driver asks the PMU).
+fn fill_a5_cpu_states(dt: &mut DeviceTree) -> Result<()> {
+    let node = "arm-io/pmgr";
+    if dt.value(node, "voltage-states1").is_none_or(|v| v.iter().any(|&b| b != 0)) {
+        return Ok(());
+    }
+    let words = dt.slot(node, "voltage-states1").map_or(0, |s| s.length / 4);
+    let states: Vec<u32> = match words {
+        3 => A5_CPU_STATES.iter().map(|s| s.0).collect(),
+        6 => A5_CPU_STATES.iter().flat_map(|s| [s.0, 0]).collect(),
+        _ => return Ok(()),
+    };
+    dt.set(node, "voltage-states1", Value::Words(states))?;
+    if dt.slot(node, "cpu-clk-cfgs").is_some_and(|s| s.length == 4 * A5_CPU_STATES.len()) {
+        dt.set(node, "cpu-clk-cfgs", Value::Words(A5_CPU_STATES.iter().map(|s| s.1).collect()))?;
+    }
+    Ok(())
+}
 /// The iPad's measured cpu0 rates in every slot.
 fn default_clocks() -> Vec<u32> {
     let mut c = vec![PERIPH_HZ; 55];
@@ -559,8 +584,13 @@ fn identity_dt(id: &UnitIdentity, board: &Board) -> Result<(Props, Props, Vec<(&
         ("unique-chip-id", Value::Words(vec![(ecid & 0xFFFF_FFFF) as u32, (ecid >> 32) as u32])),
         ("die-id", Value::Words(die_words)),
     ];
-    // Bluetooth hangs off whichever UART the board wires it to (K48 uart3, N81 uart1): fill_dt finds it.
-    Ok((root, chosen, vec![("arm-io/sdio", mac(&need("wifi-mac")?)?), ("bluetooth", mac(&need("bt-mac")?)?)]))
+    // Wi-Fi is on the SDIO bus, or behind the A5's USB host. Bluetooth hangs off whichever UART the board wires it to
+    // (K48 uart3, N81 uart1). fill_dt finds both.
+    Ok((root, chosen, vec![(wifi_node(board), mac(&need("wifi-mac")?)?), ("bluetooth", mac(&need("bt-mac")?)?)]))
+}
+
+fn wifi_node(board: &Board) -> &'static str {
+    if board.is_a5() { "usb-ehci/wlan" } else { "arm-io/sdio" }
 }
 
 /// An empty NVRAM image as IODTNVRAM parses it (ipad1_kboot.nvram_image): CHRP partitions, a 2 KiB "common" (0x70),
@@ -590,7 +620,7 @@ pub fn nvram_image(size: usize) -> Vec<u8> {
 }
 
 /// What a board other than the A4s adds to a boot (the A5, iPhone 4S): its store's geometry for the NAND nodes,
-/// how many cores the kernel sees, and nodes to hide (the install boot's AE2).
+/// how many cores the kernel sees, and nodes to hide (hardware the engine lacks).
 #[derive(Debug, Clone, Default)]
 pub struct Extra {
     pub ppn: Option<crate::n94nand::Geometry>,
@@ -647,7 +677,7 @@ fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &Un
         dt.set("product", "product-id", Value::Bytes(id.to_vec()))?;
     }
     // iBoot-1940 also copies syscfg's MACs to /chosen; 7.x's MobileGestalt reads them there (and hashes them into the UDID).
-    for (k, node) in [("mac-address-wifi0", "arm-io/sdio"), ("mac-address-bluetooth0", "bluetooth")] {
+    for (k, node) in [("mac-address-wifi0", wifi_node(&board)), ("mac-address-bluetooth0", "bluetooth")] {
         if dt.has("chosen", k)
             && let Some((_, mac)) = macs.iter().find(|(n, _)| *n == node)
         {
@@ -674,6 +704,7 @@ fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &Un
         }
     }
     if board.is_a5() {
+        fill_a5_cpu_states(dt)?;
         // The motion sensors' factory calibration, which iBoot copies from syscfg into the zeroed slots: kboot has no
         // syscfg, so a nominal part's identity matrix (9 words of 16.16). With zeros 6.x's AppleLIS331DLH fails its
         // start and AppleAP3GDL finds its matrix singular.
@@ -844,6 +875,9 @@ pub fn build_extra(kernel: &[u8], device_tree: &[u8], boot_args: &str, identity:
     memory_map.push(("DeviceTree".into(), pa(dt_va), dt_len as u32));
     memory_map.push(("BootArgs".into(), pa(args_va), 0x1000));
     fill_dt(&mut dt, &memory_map, identity, iboot, if ramdisk.is_none() { ROOT_MATCHING } else { "" }, extra)?;
+    if board.is_a5() {
+        dt.clear_marks();
+    }
     let d = dt.data();
     image[dt_va - vbase..dt_va - vbase + d.len()].copy_from_slice(d);
 

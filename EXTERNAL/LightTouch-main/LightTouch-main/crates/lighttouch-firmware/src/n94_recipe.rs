@@ -22,7 +22,6 @@ use crate::oneshot::{self, Helper};
 use crate::system_edits;
 use crate::{files, k48_recipe, kboot};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The install boot's helpers in the guest tools (built by qemu-ios contrib/it-install/build.py).
@@ -31,9 +30,14 @@ pub const KEYBAG_HELPER: &str = "it_keybag-n94";
 /// Where they go on the install ramdisk: root's restored_external (rc.boot execs it), the touch flasher's slot (of no
 /// use in the emulator; it_install calls it_keybag there) and it_install's table.
 const RAMDISK_INSTALL: &str = "usr/local/bin/restored_external";
+/// An Update ramdisk's own restored, which 8.x's launchd starts in restored_external's place.
+const RAMDISK_UPDATE: &str = "usr/local/bin/restored_update";
 const RAMDISK_KEYBAG: &str = "usr/bin/TiSerialFlasher";
 const RAMDISK_TABLE: &str = "usr/local/share/it_install.table";
 pub const INSTALL_DONE: &str = "it_install: done";
+/// Added to every boot's arguments: no watchdog (AppleARMWatchDogTimer). 8.x and 9.x restart when the system's daemons
+/// don't report within two minutes, which the first boot's data migration takes longer than on an emulated CPU.
+const WATCHDOG_OFF: &str = "wdt=-1";
 /// The data volume's seed: what firmwarekit's bake puts on the data volume, which the install boot copies in. Room
 /// for the jailbreak's /private/var (Cydia's stash) too; the file is sparse.
 const SEED_BYTES: u64 = 1 << 30;
@@ -75,16 +79,16 @@ impl N94Board {
         let mut o = system_edits::Options::new(&self.recipe, &self.version);
         o.bluetooth = false; // nothing answers the HCI on uart3
         o.seal = false; // no seal boot: the install boot's halt flushes the FTL
-        o.web_proxy = false; // no Wi-Fi model: nothing to proxy
         o
     }
 
-    /// The kboot extras: the store's geometry, on one core (the install boot) or both.
+    /// The kboot extras: the store's geometry, on one core (the install boot) or both. The camera's processor (isp) is
+    /// hidden because the engine has none: its driver waits 10 s for it to wake, several times a boot.
     fn extra(&self, install: bool) -> kboot::Extra {
         kboot::Extra {
             ppn: Some(self.geometry.clone()),
             cpus: if install { 1 } else { 2 },
-            hide: if install { vec!["arm-io/ae2"] } else { Vec::new() },
+            hide: if install { vec!["arm-io/isp", "arm-io/ae2"] } else { vec!["arm-io/isp"] },
         }
     }
 }
@@ -106,11 +110,16 @@ fn install_ramdisk(src: &Path, tools: &Path, table: &[u8], work: &Path) -> Resul
     for dir in ["usr/local/bin", "usr/local/share", "usr/bin"] {
         ed.mkdirs(dir)?;
     }
+    let mut owned = vec![RAMDISK_INSTALL, RAMDISK_KEYBAG, RAMDISK_TABLE];
+    if ed.exists(RAMDISK_UPDATE) {
+        ed.write(RAMDISK_UPDATE, install.clone(), Some(0o755))?;
+        owned.push(RAMDISK_UPDATE);
+    }
     ed.write(RAMDISK_INSTALL, install, Some(0o755))?;
     ed.write(RAMDISK_KEYBAG, keybag, Some(0o755))?;
     ed.write(RAMDISK_TABLE, table.to_vec(), Some(0o644))?;
     ed.commit()?;
-    Volume::open(&rd, true)?.set_owner(&[RAMDISK_INSTALL, RAMDISK_KEYBAG, RAMDISK_TABLE], 0, 0, None, None)?;
+    Volume::open(&rd, true)?.set_owner(&owned, 0, 0, None, None)?;
     Ok(rd)
 }
 
@@ -183,7 +192,7 @@ impl Board for N94Board {
 
     fn boot_files(&mut self, c: &mut Context) -> Result<()> {
         let ident = self.ident.as_ref().ok_or_else(|| filled("the identity"))?;
-        let args = k48_recipe::boot_args(c.cydia.is_some());
+        let args = format!("{} {WATCHDOG_OFF}", k48_recipe::boot_args(c.cydia.is_some()));
         let kernel = read(&c.dec_file("kernelcache.mach")?)?;
         fitcheck::check_boot_args(&c.fit, Some(&kernel), &args)?;
         let mut boot_kernel = None;
@@ -206,6 +215,8 @@ impl Board for N94Board {
         options.cydia = c.cydia.clone();
         options.language = c.o.language.clone();
         options.keyboards = c.o.keyboards.clone();
+        let (ramdisk, _) = k48_recipe::keybag_ramdisk(c)?;
+        options.launchctl = Editor::open_read_only(&ramdisk)?.read(system_edits::LAUNCHCTL).ok();
         let uuid_hash = files::sha256(format!("n94 data volume {}", c.seed).as_bytes());
         let mut uuid = [0u8; 8];
         uuid.copy_from_slice(&hex::decode(&uuid_hash[..16]).unwrap_or_default());
@@ -236,7 +247,7 @@ impl Board for N94Board {
     /// The page store (blank but for its partition table) and the volumes beside it, which its markers name.
     fn store(&mut self, c: &mut Context) -> Result<()> {
         let built = self.built.as_ref().ok_or_else(|| filled("the volumes"))?;
-        n94nand::write_store(&c.nand, &self.geometry)?;
+        n94nand::write_store(&c.nand, &self.geometry, c.e().major().max(0) as u32)?;
         std::fs::rename(&built.system, c.file(SYSTEM_FILE))?;
         std::fs::rename(&built.data, c.file(SEED_FILE))?;
         unprotect(&c.file(SEED_FILE))?;
@@ -272,7 +283,7 @@ impl Board for N94Board {
         let ident = self.ident.as_ref().ok_or_else(|| filled("the identity"))?;
         let kboot_install = c.work.join("kboot-install.bin");
         // nand-enable-reformat=1: the FTL formats the blank store rather than refusing it
-        let args = format!("{} nand-enable-reformat=1", kboot::DEFAULT_BOOT_ARGS);
+        let args = format!("{} {WATCHDOG_OFF} nand-enable-reformat=1", kboot::DEFAULT_BOOT_ARGS);
         std::fs::write(&kboot_install, kboot::make_extra(c.decrypted()?, ident, &args, Some(&rd), None, &self.extra(true))?)?;
 
         let hardware = self.hardware.as_ref().ok_or_else(|| filled("the board's hardware"))?;
@@ -303,6 +314,7 @@ impl Board for N94Board {
         let record = |n: &str| -> Result<Value> { Ok(json!({"path": n, "sha256": files::sha256_file(&c.file(n))?})) };
         let files_map: serde_json::Map<String, Value> = c.nand_hashes.iter().map(|(f, h)| (f.clone(), Value::String(h.clone()))).collect();
         let helper = &c.o.helper_path;
+        let ident = self.ident.as_ref().ok_or_else(|| filled("the identity"))?;
         Ok(json!({
             "boot_strategy": "kboot",
             "tool": {
@@ -320,8 +332,7 @@ impl Board for N94Board {
                 "seed": record(SEED_FILE)?,
             },
             "skip_setup": self.system_options().skip_setup,
-            // The engine's iPhone-4S takes no per-unit options (no modem, no Wi-Fi model).
-            "machine": BTreeMap::<String, String>::new(),
+            "machine": { "wifi-mac": ident.get("wifi-mac").unwrap_or("") },
         }))
     }
 }

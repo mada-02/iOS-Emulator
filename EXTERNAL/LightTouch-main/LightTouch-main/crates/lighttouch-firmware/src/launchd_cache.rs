@@ -1,0 +1,80 @@
+//! launchd's job cache. From iOS 8 on launchd doesn't read /System/Library/LaunchDaemons: it takes every job from a
+//! binary property list built with the firmware, a section of xpcd_cache.dylib, itself inside the dyld shared cache.
+//! So a job this tool edits, adds or disables in the folder changes nothing until that list says the same.
+use crate::error::Result;
+use crate::hfs::Editor;
+use crate::macho::{c_bytes, le32, LC_SEGMENT};
+use crate::plistedit::{self, Format};
+use crate::shared_cache::DyldSharedCache;
+use crate::system_edits::DAEMONS;
+use plist::{Dictionary, Value};
+use std::ops::Range;
+
+const IMAGE: &str = "/System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib";
+const SECTION: &[u8] = b"__xpcd_cache";
+const JOBS: &str = "LaunchDaemons";
+
+/// Makes the job cache in the shared cache at `cache` agree with the volume's LaunchDaemons folder: edited jobs
+/// replaced, new ones added, disabled and removed ones left out. Does nothing before iOS 8, which has no such cache.
+pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
+    if !ed.exists(cache) {
+        return Ok(());
+    }
+    let mut shared = DyldSharedCache::parse(ed.read(cache)?)?;
+    let Some((size_field, place)) = section(&shared) else { return Ok(()) };
+    let Value::Dictionary(mut root) = plistedit::parse(&shared.data[place.clone()])? else {
+        return Err(crate::unsupported!("launchd's job cache is not a dictionary"));
+    };
+    let Some(Value::Dictionary(old)) = root.get(JOBS) else {
+        return Err(crate::unsupported!("launchd's job cache has no {JOBS}"));
+    };
+
+    let mut jobs = Dictionary::new();
+    let (mut edited, mut added) = (0, Vec::new());
+    for name in ed.list(DAEMONS)?.into_iter().filter(|n| n.ends_with(".plist")) {
+        let Some(job) = plistedit::read(ed, &format!("{DAEMONS}/{name}"))? else { continue };
+        if job.get("Disabled").and_then(Value::as_boolean) == Some(true) {
+            continue;
+        }
+        let path = format!("/{DAEMONS}/{name}");
+        let job = Value::Dictionary(job);
+        match old.get(&path) {
+            None => added.push(name),
+            Some(cached) if *cached != job => edited += 1,
+            Some(_) => {}
+        }
+        jobs.insert(path, job);
+    }
+    let left_out = old.keys().filter(|k| !jobs.contains_key(k.as_str())).count();
+    root.insert(JOBS.into(), Value::Dictionary(jobs));
+
+    // In place: the section only ever shrinks, as Apple's writer doesn't share equal values and this one does.
+    let bytes = plistedit::serialize(&Value::Dictionary(root), Format::Binary)?;
+    if bytes.len() > place.len() {
+        return Err(crate::unsupported!("launchd's job cache: {} bytes don't fit its {}", bytes.len(), place.len()));
+    }
+    shared.data[size_field..size_field + 4].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
+    shared.data[place.start..place.start + bytes.len()].copy_from_slice(&bytes);
+    shared.data[place.start + bytes.len()..place.end].fill(0);
+    ed.write(cache, std::mem::take(&mut shared.data), None)?;
+    log(&format!("launchd's job cache: {edited} jobs edited, {left_out} left out, added {}", added.join(", ")));
+    Ok(())
+}
+
+/// Where the job cache's section keeps its size (in the section header) and its bytes, in the shared cache file.
+fn section(shared: &DyldSharedCache) -> Option<(usize, Range<usize>)> {
+    let b = &shared.data;
+    for (cmd, at) in shared.load_commands(shared.image(IMAGE)?) {
+        if cmd != LC_SEGMENT {
+            continue;
+        }
+        for header in (0..le32(b, at + 48) as usize).map(|i| at + 56 + 68 * i) {
+            if c_bytes(b, header) == SECTION {
+                let start = shared.file_offset(le32(b, header + 32) as u64)?;
+                let end = start + le32(b, header + 36) as usize;
+                return (end <= b.len()).then_some((header + 36, start..end));
+            }
+        }
+    }
+    None
+}

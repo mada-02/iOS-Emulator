@@ -18,7 +18,9 @@
 
 #define LIMIT (128u * 1024u * 1024u)
 #define NO_OFF SIZE_MAX
-static const char message[] = "Short circuiting activation state to Activated.";
+/* What the shortcut logs: lockdownd's up to 7.x and 8.x's mobactivationd, then 9.x's mobileactivationd. */
+static const char *const messages[] = {"Short circuiting activation state to Activated.",
+                                       "Hactivation is enabled, short circuiting activation state to Activated."};
 static const char function[] = "dealwith_activation";
 typedef struct {
     uint32_t va, size, off;
@@ -28,7 +30,7 @@ typedef struct {
     size_t size;
     Segment segments[64];
     size_t count;
-    uint32_t text_va, text_size, text_off, message_va;
+    uint32_t text_va, text_size, text_off, message_va, message_size; /* the size with the NUL */
 } Image;
 typedef struct {
     size_t off;
@@ -137,11 +139,15 @@ static void parse(Image *m) {
         fail("expected exactly one valid text section");
     size_t found = NO_OFF;
     unsigned hits = 0;
-    for (size_t i = 0; fits(i, sizeof(message), n); i++)
-        if (!memcmp(d + i, message, sizeof(message))) {
-            found = i;
-            hits++;
-        }
+    for (size_t k = 0; k < sizeof(messages) / sizeof(messages[0]); k++) {
+        size_t size = strlen(messages[k]) + 1;
+        for (size_t i = 0; fits(i, size, n); i++)
+            if (d[i] == (uint8_t)messages[k][0] && !memcmp(d + i, messages[k], size)) {
+                found = i;
+                m->message_size = (uint32_t)size;
+                hits++;
+            }
+    }
     if (hits > 1)
         fail("ambiguous activation log strings");
     if (!hits)
@@ -149,7 +155,7 @@ static void parse(Image *m) {
     hits = 0;
     for (size_t i = 0; i < m->count; i++) {
         Segment s = m->segments[i];
-        if (found >= s.off && fits(found - s.off, sizeof(message), s.size)) {
+        if (found >= s.off && fits(found - s.off, m->message_size, s.size)) {
             m->message_va = s.va + (uint32_t)(found - s.off);
             hits++;
         }
@@ -169,7 +175,7 @@ static bool log_message(const Image *m, uint32_t va) {
     size_t o = fileoff(m, va, 16);
     /* Constant CFString: validate ASCII flags, character pointer and length. */
     return o != NO_OFF && u32(m->bytes + o + 4) == 0x7c8 && u32(m->bytes + o + 8) == m->message_va &&
-           u32(m->bytes + o + 12) == sizeof(message) - 1;
+           u32(m->bytes + o + 12) == m->message_size - 1;
 }
 /* Accept only straight-line argument construction ending in a direct log call.
  * All register values used as evidence must have been established in this block. */
@@ -206,6 +212,18 @@ static bool log_block(const Image *m, uint32_t pc, bool thumb, uint32_t *after) 
                 rd = (ins >> 8) & 7;
                 regs[rd] = ins & 255;
                 known |= 1u << rd;
+                pc += 2;
+            } else if (ins == 0xf04f) { /* MOV immediate T2, plain 8-bit constants only */
+                if (!text_address(m, pc, 4))
+                    return false;
+                uint16_t hi = u16(m->bytes + o + 2);
+                rd = (hi >> 8) & 15;
+                if ((hi & 0xf000) || rd == 15)
+                    return false;
+                regs[rd] = hi & 255;
+                known |= 1u << rd;
+                pc += 4;
+            } else if ((ins & 0xf800) == 0x9000) { /* STR to the stack: changes no register */
                 pc += 2;
             } else if ((ins & 0xf800) == 0x4800) { /* LDR literal T1 */
                 rd = (ins >> 8) & 7;
@@ -283,7 +301,9 @@ static bool log_block(const Image *m, uint32_t pc, bool thumb, uint32_t *after) 
         }
     }
     return *after && (((known & 3) == 3 && cstring(m, regs[0], function) && log_message(m, regs[1])) ||
-                      ((known & 7) == 7 && regs[0] == 0 && cstring(m, regs[1], function) && log_message(m, regs[2])));
+                      ((known & 7) == 7 && regs[0] == 0 && cstring(m, regs[1], function) && log_message(m, regs[2])) ||
+                      /* the 8.x and 9.x daemons: (function, level, message) */
+                      ((known & 7) == 7 && regs[1] == 0 && cstring(m, regs[0], function) && log_message(m, regs[2])));
 }
 static void encode16(uint8_t *d, uint16_t v) {
     d[0] = (uint8_t)v;
@@ -481,7 +501,25 @@ static bool conditional_initializer(const Image *m, size_t o, uint32_t va, Match
     encode32(out->replacement + 4, load);
     return true;
 }
-static Match locate(const Image *m) {
+/* 9.x asks twice, `cmp; bne past; bl; cmp; beq shortcut`: the first branch, taken when the unit is not
+ * one to hactivate, goes to the shortcut instead. `o`, `va`: the second compare. */
+static bool guarded_shortcut(const Image *m, size_t o, uint32_t va, uint32_t past, uint32_t target, Match *out) {
+    if (!text_address(m, va - 8, 8))
+        return false;
+    uint16_t cmp = u16(m->bytes + o - 8), guard = u16(m->bytes + o - 6);
+    if ((cmp & 0xf800) != 0x2800 || (cmp & 255) > 1 || (guard & 0xfe00) != 0xd000 ||
+        (u16(m->bytes + o - 4) & 0xf800) != 0xf000 || va - 2 + (uint32_t)((int32_t)(int8_t)(guard & 255) * 2) != past)
+        return false;
+    int32_t delta = (int32_t)(target - (va - 2));
+    if (delta < 0 || delta > 2046)
+        return false;
+    *out = (Match){.off = o - 6, .va = va - 6, .target = target, .width = 2, .isa = "thumb"};
+    encode16(out->replacement, (uint16_t)(0xe000 | (((uint32_t)delta >> 1) & 2047)));
+    return true;
+}
+/* The paths that fit, the last one in `out`. `late`: the 8.x and 9.x forms too (a branch on not equal, a
+ * second guard), looked for only where the older ones find nothing. */
+static unsigned scan(const Image *m, bool late, Match *out) {
     Match result = {0};
     unsigned count = 0;
     for (size_t rel = 0; fits(rel, 8, m->text_size); rel += 2) {
@@ -491,10 +529,11 @@ static Match locate(const Image *m) {
         uint32_t after = 0, target = 0;
         unsigned width = 0;
         if ((cmp & 0xf800) == 0x2800 && (cmp & 255) <= 1) {
-            if ((b & 0xff00) == 0xd000) {
+            if ((b & 0xff00) == 0xd000 || (late && (b & 0xff00) == 0xd100)) {
                 width = 2;
                 target = va + 6 + (uint32_t)((int32_t)(int8_t)(b & 255) * 2);
-            } else if ((b & 0xfbc0) == 0xf000 && (u16(m->bytes + o + 4) & 0xd000) == 0x8000) {
+            } else if (((b & 0xfbc0) == 0xf000 || (late && (b & 0xfbc0) == 0xf040)) &&
+                       (u16(m->bytes + o + 4) & 0xd000) == 0x8000) {
                 uint16_t hi = u16(m->bytes + o + 4);
                 uint32_t imm = (((b >> 10) & 1) << 20) | (((hi >> 11) & 1) << 19) | (((hi >> 13) & 1) << 18) |
                                ((b & 63) << 12) | ((hi & 2047) << 1);
@@ -510,6 +549,8 @@ static Match locate(const Image *m) {
                 if (fall || take) {
                     result = (Match){.off = o + 2, .va = va + 2, .target = target, .width = width, .isa = "thumb"};
                     count++;
+                    if (late && take && guarded_shortcut(m, o, va, va + 2 + width, target, &result))
+                        continue;
                     if (fall) {
                         encode16(result.replacement, 0xbf00);
                         if (width == 4)
@@ -557,6 +598,14 @@ static Match locate(const Image *m) {
             }
         }
     }
+    *out = result;
+    return count;
+}
+static Match locate(const Image *m) {
+    Match result = {0};
+    unsigned count = scan(m, false, &result);
+    if (!count)
+        count = scan(m, true, &result);
     if (count != 1)
         fail(count ? "ambiguous activation paths; file unchanged"
                    : "no supported activation path (or already patched); file unchanged");

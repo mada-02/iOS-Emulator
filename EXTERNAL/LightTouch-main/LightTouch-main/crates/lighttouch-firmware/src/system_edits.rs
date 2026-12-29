@@ -24,6 +24,7 @@ use crate::fitcheck::{self, Firmware};
 use crate::guest_package::{self, Record};
 use crate::hfs::editor::Kind;
 use crate::hfs::{Editor, Volume};
+use crate::launchd_cache;
 use crate::keyboards::KeyboardCatalog;
 use crate::plistedit::{self, dict, dict_or, dictionary, move_first, strings};
 use crate::setup;
@@ -62,6 +63,9 @@ pub struct Options {
     pub keyboards: Option<Vec<String>>,
     /// Disable the jobs of services that cannot work on an emulated device (recipe option quiet_services).
     pub quiet_services: bool,
+    /// The build's launchctl off its restore ramdisk, for a system volume without one (iOS 9's): the guest tools'
+    /// loader starts their jobs with it.
+    pub launchctl: Option<Vec<u8>>,
 }
 
 impl Default for Options {
@@ -82,6 +86,7 @@ impl Default for Options {
             language: None,
             keyboards: None,
             quiet_services: true,
+            launchctl: None,
         }
     }
 }
@@ -165,6 +170,7 @@ pub const FSTAB: &str = "private/etc/fstab";
 pub const FSTAB_RW: &str = "/dev/disk0s1 / hfs rw 0 1\n/dev/disk0s2 /private/var hfs rw,nosuid,nodev 0 2\n";
 pub const FSTAB_RO: &str = "/dev/disk0s1 / hfs ro 0 1\n/dev/disk0s2 /private/var hfs rw,nosuid,nodev 0 2\n";
 pub const DAEMONS: &str = "System/Library/LaunchDaemons";
+pub const LAUNCHCTL: &str = "bin/launchctl";
 pub const SPRINGBOARD_JOB: &str = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist";
 /// The stock jobs that raise the USB "not supported" notice for a device nothing claims (the emulated keyboard):
 /// MobileStorageMounter through 4.x; 5.x moved it to USBDeviceArbitrator; 7.x to DeviceOMatic.
@@ -197,6 +203,11 @@ pub const APPSYNC_PATH: &str = "usr/lib/libappsync.dylib";
 pub const APPSYNC_LAUNCHER_PATH: &str = "usr/libexec/appsync-launch";
 pub const DYLD_OVERRIDE: &str = "System/Library/Caches/com.apple.dyld/enable-dylibs-to-override-cache";
 pub const LOCKDOWND: &str = "usr/libexec/lockdownd";
+/// iOS 8 moved activation out of lockdownd into a daemon of its own (8.x's, then 9.x's).
+const ACTIVATION_DAEMONS: [&str; 2] = [
+    "System/Library/PrivateFrameworks/MobileActivation.framework/Support/mobactivationd",
+    "usr/libexec/mobileactivationd",
+];
 pub const RETIRED: [&str; 2] = ["usr/local/bin/it_notip", "System/Library/LaunchDaemons/com.qemu.it-notip.plist"];
 pub const LOCKDOWN_SERVICES: &str = "System/Library/Lockdown/Services.plist";
 /// Under /usr/share, not /usr/local: 4.x's MobileSafari sandbox can't read /usr/local, so its CFNetwork found no PAC
@@ -329,6 +340,11 @@ pub fn build_k48(
     let mut mobile_owned: Vec<String> = Vec::new();
     let mut ed = Editor::open(&system)?;
     ed.now = now;
+    if let Some(launchctl) = o.launchctl.as_ref().filter(|_| !ed.exists(LAUNCHCTL)) {
+        ed.write(LAUNCHCTL, launchctl.clone(), Some(0o755))?;
+        root_owned.push(LAUNCHCTL.to_string());
+        log("launchctl: from the restore ramdisk");
+    }
     let keyboards = KeyboardCatalog::read(&ed);
     let formats = setup::region_formats(&ed);
     // every baked helper proven to load on this firmware, read before any edit
@@ -483,7 +499,7 @@ pub fn build_k48(
             r
         }
     });
-    root_owned.push(LOCKDOWND.to_string());
+    root_owned.push(activation_program(&ed).to_string());
     // what this bake left out on purpose: AppSync when off, it_msmquiet where it does not fit
     let mut omitted = HashSet::new();
     if !o.appsync {
@@ -505,6 +521,7 @@ pub fn build_k48(
     root_owned.extend(jobs.iter().map(|j| job(j)));
     root_owned.extend(tools.iter().map(|t| t.1.to_string()));
     drop(fw);
+    launchd_cache::update(&mut ed, &dyld_cache("armv7"), log)?; // after the last edit to a job
     remove_junk(&mut ed)?;
     ed.commit()?;
 
@@ -782,9 +799,6 @@ pub fn install_typein(ed: &mut Editor, bytes: Vec<u8>, loader: TypeinLoader) -> 
         Ok(())
     })?;
     if loader == TypeinLoader::Launchd {
-        if !ed.exists("bin/launchctl") {
-            return Err(crate::unsupported!("it_typein: this firmware has no /bin/launchctl to hand it to the apps"));
-        }
         let job = dictionary([
             ("Label", "com.qemu.it-typein".into()),
             ("ProgramArguments", strings(&["/bin/launchctl", "setenv", "DYLD_INSERT_LIBRARIES", library.as_str()])),
@@ -797,12 +811,18 @@ pub fn install_typein(ed: &mut Editor, bytes: Vec<u8>, loader: TypeinLoader) -> 
     Ok(owned)
 }
 
-/// lockdownd activated in place; the caller makes it root-owned.
+/// The program that decides the activation state: 8.x's or 9.x's daemon where the firmware has one, else lockdownd.
+fn activation_program(ed: &Editor) -> &'static str {
+    ACTIVATION_DAEMONS.into_iter().find(|p| ed.exists(p)).unwrap_or(LOCKDOWND)
+}
+
+/// lockdownd, or the activation daemon, activated in place; the caller makes it root-owned.
 pub fn activate(ed: &mut Editor, log: &dyn Fn(&str)) -> std::result::Result<ActivationResult, activation::Failure> {
-    log("Activating device");
-    let before = ed.read(LOCKDOWND).map_err(|e| activation::Failure(e.message))?;
+    let program = activation_program(ed);
+    log(&format!("Activating device (/{program})"));
+    let before = ed.read(program).map_err(|e| activation::Failure(e.message))?;
     let (after, result) = activation::run(&before)?;
-    ed.write(LOCKDOWND, after, None).map_err(|e| activation::Failure(e.message))?;
+    ed.write(program, after, None).map_err(|e| activation::Failure(e.message))?;
     Ok(result)
 }
 

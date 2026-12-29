@@ -392,7 +392,7 @@ pub(crate) fn string_array(v: Option<&Value>) -> Option<Vec<String>> {
     v?.as_array()?.iter().map(|s| s.as_string().map(str::to_string)).collect()
 }
 
-/// What Setup leaves on iOS `major` (5, 6, 7) after a walk in `language` and `locale` ("en", "en_AU"), finished at
+/// What Setup leaves on iOS `major` (5, 6, 7; 8 and 9 as 7, and told not to run) after a walk in `language` and `locale` ("en", "en_AU"), finished at
 /// `now` (Unix seconds): each plist under /private/var and its keys. Empty before 5 (iTunes activated those, no
 /// Setup Assistant).
 pub fn finished_setup(major: u32, language: &str, locale: &str, now: i64) -> Vec<(String, Dictionary)> {
@@ -433,14 +433,25 @@ pub fn finished_setup(major: u32, language: &str, locale: &str, now: i64) -> Vec
             for (k, v) in [
                 ("AppleIDPB5Presented", t()),
                 ("PasscodePresented", t()),
-                ("SetupVersion", 5.into()),
+                // What a finished Setup records: below its own number (7 in 8.4.1, 10 in 9.3.6; more is fine)
+                // SetupAssistant shows the page after an update, "Update Completed".
+                ("SetupVersion", if major >= 8 { 10 } else { 5 }.into()),
                 ("SetupState", "SetupUsingAssistant".into()),
                 ("AppleIDForceUpgrade", false.into()),
             ] {
                 buddy.insert(k.into(), v);
             }
+            if major >= 8 {
+                // SetupAssistant.framework's own switch, which it asks before anything else (8.4.1 and 9.3.6
+                // BYSetupAssistantNeedsToRun): no page to keep up with, whatever their names in each release.
+                buddy.insert("ForceNoBuddy".into(), t());
+            }
             buddy_local = plistedit::dictionary([("LocationServices2Presented", t()), ("CloudConfigPresented", t())]);
-            off = plistedit::dictionary([("LocationServicesEnabledIn7.0", 0.into())]);
+            let mut location = plistedit::dictionary([("LocationServicesEnabledIn7.0", 0.into())]);
+            if major >= 8 {
+                location.insert("LocationServicesEnabledIn8.0".into(), 0.into());
+            }
+            off = location;
             ark = plistedit::dictionary([
                 ("-ActivationStateAcknowledged", t()),
                 ("com.apple.mobile.chaperone-NotSoFresh", t()),
