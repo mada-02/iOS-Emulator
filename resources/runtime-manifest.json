@@ -5,11 +5,12 @@
   "files": [
     {
       "file": "libqemu-arm.dll",
-      "bytes": 64626656,
-      "sha256": "bf32198f7cff0e74b2390d98a8d9d074fec77eb88c8bf19b9a587b245b7b760a",
+      "bytes": 64678306,
+      "sha256": "ee6fdf708dbd8267f6a1edb8361fe01d5e93369ab2c0d0927bddfb94d12a7888",
       "imports": [
         "avcodec-63.dll",
         "avutil-61.dll",
+        "libcrypto-3-x64.dll",
         "ADVAPI32.dll",
         "libgcc_s_seh-1.dll",
         "GDI32.dll",
@@ -37,7 +38,6 @@
         "USER32.dll",
         "WINMM.dll",
         "WS2_32.dll",
-        "libcrypto-3-x64.dll",
         "libgcrypt-20.dll",
         "glew32.dll",
         "libglib-2.0-0.dll",
@@ -48,8 +48,8 @@
     },
     {
       "file": "avcodec-63.dll",
-      "bytes": 2243072,
-      "sha256": "d898be7756ee117c4684918c018afbd78d4626a9fedd3c017c27da8df39508f7",
+      "bytes": 2242048,
+      "sha256": "27dbbf1cbe04234eca6bbcff3d05086d9054f353df72d45fc17c4b3dcbea0a00",
       "imports": [
         "KERNEL32.dll",
         "api-ms-win-crt-convert-l1-1-0.dll",
@@ -66,8 +66,8 @@
     },
     {
       "file": "avutil-61.dll",
-      "bytes": 907264,
-      "sha256": "ee16759e976c05b2a68d8b7d2b67f4d7d69675ecb153f93536d3f3664bcb6d34",
+      "bytes": 906240,
+      "sha256": "7d0be3fd71dd673596cec36fd9937635a5a4f49718bc1c27bad489812f1bc161",
       "imports": [
         "bcrypt.dll",
         "KERNEL32.dll",
@@ -84,14 +84,6 @@
         "api-ms-win-crt-time-l1-1-0.dll",
         "api-ms-win-crt-utility-l1-1-0.dll",
         "libwinpthread-1.dll"
-      ]
-    },
-    {
-      "file": "glew32.dll",
-      "bytes": 483640,
-      "sha256": "2b4147d06528c3f970f5e76558e920436ef20c382bcc52c0e9f0c3a4b05d1fbe",
-      "imports": [
-        "OPENGL32.dll"
       ]
     },
     {
@@ -118,9 +110,17 @@
       ]
     },
     {
+      "file": "glew32.dll",
+      "bytes": 483640,
+      "sha256": "2b4147d06528c3f970f5e76558e920436ef20c382bcc52c0e9f0c3a4b05d1fbe",
+      "imports": [
+        "OPENGL32.dll"
+      ]
+    },
+    {
       "file": "libgcc_s_seh-1.dll",
-      "bytes": 150537,
-      "sha256": "791ebf66e99c7c1b4ed3666468cec45a0172b4c8942ac6c84c3e9cab3e1b5270",
+      "bytes": 142827,
+      "sha256": "8f02112916a37b44dd19d9d4be0dbc226525a2692b77910ea087bc2a4c300cbb",
       "imports": [
         "KERNEL32.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
@@ -133,8 +133,8 @@
     },
     {
       "file": "libgcrypt-20.dll",
-      "bytes": 1803001,
-      "sha256": "495fe6b1bc2ee6885ec1e693e4dec954c3c0e74477fe23654054b8e7d2113243",
+      "bytes": 1801465,
+      "sha256": "8e4cdc7b156e8d62a2d53d6b21bc23ceb006c43ebb87526c646a6ac555e314a0",
       "imports": [
         "ADVAPI32.dll",
         "libgpg-error-0.dll",
@@ -155,8 +155,8 @@
     },
     {
       "file": "libglib-2.0-0.dll",
-      "bytes": 1568604,
-      "sha256": "3a1abec0184b238db54399cb9243393d9436d96b8fdb9bd9f2875da207c5b458",
+      "bytes": 1562972,
+      "sha256": "841a02e44d6ae50f052f1f5540a7180988affe0deae0be7f2cb496cbc51d830e",
       "imports": [
         "ADVAPI32.dll",
         "libintl-8.dll",
@@ -183,8 +183,8 @@
     },
     {
       "file": "libgpg-error-0.dll",
-      "bytes": 241153,
-      "sha256": "04cb00e9d11f057bb5425fa4ab8ce685d32c12ae416f7d8f5cd551162e931b02",
+      "bytes": 238051,
+      "sha256": "b55d272c7ca8fb63b6084916c0a28db2ead08f6950805e9c0648b6f51c3d2cab",
       "imports": [
         "ADVAPI32.dll",
         "KERNEL32.dll",
@@ -221,8 +221,8 @@
     },
     {
       "file": "libintl-8.dll",
-      "bytes": 298164,
-      "sha256": "0e5a178731e6be6d115442a6ade3df7f03265cd1fc4338f8b6f86a8001cbf582",
+      "bytes": 288275,
+      "sha256": "d5648b67e46a050e9b39ae647ebb7cf8da6804de316cd437a714c891dcecc4e5",
       "imports": [
         "ADVAPI32.dll",
         "libiconv-2.dll",
@@ -242,8 +242,8 @@
     },
     {
       "file": "libpcre2-8-0.dll",
-      "bytes": 706022,
-      "sha256": "1f609cde2ce432efb7d2b0c7b84a14a6dbfc9622d1ac1a3cbadf51c5b0b4dada",
+      "bytes": 687048,
+      "sha256": "941418215175856c45d835207d5b87615a0b6ba1c356b521b4a25eb7b92c67a4",
       "imports": [
         "KERNEL32.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
@@ -276,7 +276,7 @@
     {
       "file": "libstdc++-6.dll",
       "bytes": 2659194,
-      "sha256": "4e4822dc4aaa99383f581dae7ab9464ae89346c5ca742f7efbcdebe20b0fe7b5",
+      "sha256": "e12f2abdad21cd8af39b2fd18c7b4a4965cb3359576761b4515a09456157971e",
       "imports": [
         "libgcc_s_seh-1.dll",
         "KERNEL32.dll",
@@ -297,8 +297,8 @@
     },
     {
       "file": "libwinpthread-1.dll",
-      "bytes": 73308,
-      "sha256": "94a9a4e2fe27b4bc827a4b209e9deb4cc3dc34bc025df06b849144f9d4c588f8",
+      "bytes": 73341,
+      "sha256": "8aea76a1541fa76faf73b2c44eeb718dacd988d05c5c6970761a5c4ef94b776c",
       "imports": [
         "KERNEL32.dll",
         "api-ms-win-crt-heap-l1-1-0.dll",
@@ -306,13 +306,14 @@
         "api-ms-win-crt-runtime-l1-1-0.dll",
         "api-ms-win-crt-stdio-l1-1-0.dll",
         "api-ms-win-crt-string-l1-1-0.dll",
-        "api-ms-win-crt-utility-l1-1-0.dll"
+        "api-ms-win-crt-utility-l1-1-0.dll",
+        "api-ms-win-core-synch-l1-2-0.dll"
       ]
     },
     {
       "file": "libz-1.dll",
-      "bytes": 148154,
-      "sha256": "934103c50623302548a1cf66fbc22f0029e4eb4556343252a505e2fc005e835f",
+      "bytes": 147130,
+      "sha256": "95cff90b9096e42749ba2b3394aa33d7d8ad49e02f467b8c4e741c6406bb291d",
       "imports": [
         "KERNEL32.dll",
         "api-ms-win-crt-convert-l1-1-0.dll",
@@ -327,30 +328,16 @@
     },
     {
       "file": "SDL2.dll",
-      "bytes": 2401788,
-      "sha256": "2e44d5bae9a97859eccde14ad4467df14bae7468594bba7fe8eb417f517ce31b",
+      "bytes": 380332,
+      "sha256": "7fa24ddb2eb8a5a456456b503e0615618074a5f644baff489590e8a9e48eec38",
       "imports": [
-        "ADVAPI32.dll",
-        "GDI32.dll",
-        "IMM32.dll",
         "KERNEL32.dll",
-        "api-ms-win-crt-convert-l1-1-0.dll",
-        "api-ms-win-crt-filesystem-l1-1-0.dll",
-        "api-ms-win-crt-heap-l1-1-0.dll",
-        "api-ms-win-crt-locale-l1-1-0.dll",
-        "api-ms-win-crt-math-l1-1-0.dll",
         "api-ms-win-crt-private-l1-1-0.dll",
         "api-ms-win-crt-runtime-l1-1-0.dll",
         "api-ms-win-crt-stdio-l1-1-0.dll",
         "api-ms-win-crt-string-l1-1-0.dll",
         "api-ms-win-crt-utility-l1-1-0.dll",
-        "ole32.dll",
-        "OLEAUT32.dll",
-        "SETUPAPI.dll",
-        "SHELL32.dll",
-        "USER32.dll",
-        "VERSION.dll",
-        "WINMM.dll"
+        "USER32.dll"
       ]
     }
   ]

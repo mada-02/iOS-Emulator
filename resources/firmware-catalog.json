@@ -11135,7 +11135,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "26b00b429d2d38004480d89a90f53942ccb1f1e96acd0729e1729f797d705e09", "iv": "987a00a2199c95adae71cd6309d1ff36"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "1448d2ec00bc5325a4e69f7b68a4e1f7e10b76dd07cc4f4deccccef65baee077", "iv": "5bba9835fd662c6c36da59d699b6ce54"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11146,8 +11146,8 @@
   "version": "5.0",
   "build": "9A334",
   "released": "2011-10-07",
-  "status": "untested",
-  "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iPhone4/041-1317.20111012.UVTgr/iPhone4,1_5.0_9A334_Restore.ipsw", "sha1": "254b52c3404c17b88a3c1f12a6b67426769e0aa6", "bytes": 835490060},
+  "status": "experimental",
+  "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iPhone4/041-1317.20111012.UVTgr/iPhone4,1_5.0_9A334_Restore.ipsw", "sha1": "efab39972534df65eb357e7500ece5b010c3e8ca", "bytes": 835490060},
   "keys": {
    "rootfs": {"file": "038-2711-006.dmg", "key": "d40e28ae28f41418e6e1586c4bb575731995e8f873d0b37efa9601f252982ef82961200d"},
    "RestoreRamDisk": {"file": "018-8012-343.dmg", "key": "6de13de0bb4d5a742bf3e50707edad9b9b6739c6e03986c760873070427d24c8", "iv": "c35bb5d204d20f4d2e7475c0fb8c111a"},
@@ -11167,7 +11167,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "3987eefb0bf8065809fc133a0003d5c5fc27dd3391dd56da4a406198cd4846d6", "iv": "732f8776ee71621142ac64a044eb0c92"},
    "RecoveryMode": {"file": "recoverymode-640x960.s5l8940x.img3", "key": "080046f9f7fe23806d192a78b013a27fa10f3a0945445bc02e9e130683563f1b", "iv": "63a194b05abb0cd01177a572df1de7eb"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11200,7 +11200,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "a1e910dd924e2840796b5b433c5a81a1437ce3e2850fa6cf4bea4bbc243d78ed", "iv": "31b544606b6c6a5ba692769abceef058"},
    "RecoveryMode": {"file": "recoverymode-640x960.s5l8940x.img3", "key": "2f20bf0ec057bd83eb341d2169e93eaac12e1b2c6a5cfa817621ffae202aceff", "iv": "7f465404a6e2a037a69222521d53af02"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11233,7 +11233,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "1e99e6dd120777c319904aec9cf64dbb57b37da07c2e9bb97e88b9a5a81c756b", "iv": "e504b9352cad5345197ab71e426c7e9a"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "4faab527c925c37ad00caaefb8d239d46a0d546c4595888d771eb07d5e3c9ec2", "iv": "550abdde19c99ac86d1f6e0e68be3575"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11244,7 +11244,7 @@
   "version": "5.1.1",
   "build": "9B206",
   "released": "2012-04-27",
-  "status": "untested",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS5.1.1/041-4346.20120427.1RuDG/iPhone4,1_5.1.1_9B206_Restore.ipsw", "sha1": "ac99928cc52fcb24502959ace3c36a63ba75ab6c", "bytes": 841767623},
   "keys": {
    "rootfs": {"file": "038-4356-009.dmg", "key": "812b2ca06fb59273fb15cf7acfaec59b300e103fa8df1987ef99d7b74124e660d7d40fb2"},
@@ -11266,7 +11266,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "1e99e6dd120777c319904aec9cf64dbb57b37da07c2e9bb97e88b9a5a81c756b", "iv": "e504b9352cad5345197ab71e426c7e9a"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "4faab527c925c37ad00caaefb8d239d46a0d546c4595888d771eb07d5e3c9ec2", "iv": "550abdde19c99ac86d1f6e0e68be3575"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11299,7 +11299,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "3df5952947101ec2c805547d3055569dfe5f46cbc210429e760f3b1126b0604a", "iv": "05ca926bf3aa497e3df80beafcdb5808"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "3a5d224a97c8b0f65f263e06998afd045f7685246f3cd08e7a6f1b96aecb77d7", "iv": "38e48f5fb4631b5b1119764ed6658e5f"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11332,7 +11332,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "a93811c5e242dcdeb2270daab3562456439996ce72ed4311969adcf364f54a39", "iv": "a038586fcd6f939f89d2693bbaf87213"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "3966c20b575de4c1e5f87444dac38d6279a98be3c65e92168b874597e5b3b323", "iv": "4ecdc91dcc7df45c03b73790fdce15f4"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11365,7 +11365,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "399e45d865f5025044adb93cdd70d094c474fbbc5ac9d7dd0be0b24e0f58c89b", "iv": "60b72c869fe99fe935a9f8fb39d23954"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "b03452c0115ca948bd1f4785a1fa49ec96417ec7d33a969e4af6fc9bf934ea38", "iv": "b88015c1b755895f1e0fc6aad5560fcb"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11398,7 +11398,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "c03e343bd2a420227b23d96329a3829171b0e739b72f1970d1300dfed5d01db6", "iv": "939209823c1799645ee829b9cb94577e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "54b16ffd17633779478533cb9ef3115d7c5b13a63b50e5947d6228ec98a0d4f6", "iv": "5eb25da2e3ad3de9a5e28207a2cd6b84"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11431,7 +11431,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "c03e343bd2a420227b23d96329a3829171b0e739b72f1970d1300dfed5d01db6", "iv": "939209823c1799645ee829b9cb94577e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone.s5l8940x.img3", "key": "54b16ffd17633779478533cb9ef3115d7c5b13a63b50e5947d6228ec98a0d4f6", "iv": "5eb25da2e3ad3de9a5e28207a2cd6b84"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11442,7 +11442,7 @@
   "version": "7.0",
   "build": "11A465",
   "released": "2013-09-18",
-  "status": "untested",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS7/091-9486.20130918.V5WIX/iPhone4,1_7.0_11A465_Restore.ipsw", "sha1": "b4e6627c3de97405e04e5dc122834082ab386a13", "bytes": 1268447276},
   "keys": {
    "rootfs": {"file": "038-3456-396.dmg", "key": "c48e7ca8e80ad69ad15cc8738cd51fbaddabf5b3255eb38ebf31f01da912e192363bcff4"},
@@ -11463,7 +11463,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "51d7e40dbdfd10e905c3433754d1658fd42db12ade5daa9a3ab3699c489a9c8e", "iv": "65dfdcf0006c1d43b9a3873dc8d747b3"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "20a92d6499b4de8f63855c15c9cd7cf12a57b455efdb83e959e46fcf59835e8b", "iv": "5b83433d1dcbdbb5de4dc3830c512034"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11495,7 +11495,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "df56d3a45dff6898430e6820aec6aba188733bd0bd00b382fdb25fc6aa42c6dd", "iv": "d35b40c10b40c57ac24190fb544d4ad2"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "8571ea4ca4ee3247fed31e16b4354677d3b5160f4fade78bef3112971b615476", "iv": "48b316ddcaf8e512078498988d3c407d"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11527,7 +11527,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "e3d20163c8b45df964091df3b659d74aa75c14bf39077bc8fbb0e138f226e164", "iv": "209a4876193eeed131160779ba324bc0"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "cecc46dceda9cbf0fe06cac9cd73143f8e9818cadfc2a7b1146dc11549cc1751", "iv": "d5d1325e87a53ea55d8267ca2bbcf8ed"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11559,7 +11559,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "a6544ccfbecd265a276fd88d72387ba074feaf66bf863a1e724219be68a25600", "iv": "24d5f83e28fe65888000d097df55fbc4"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "754cf2a3e23847aff588b617c5e70be09a63988a1a0d26cab82f4855b548a50d", "iv": "56e1ca05548de9625b61dc4f49b21c60"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11591,7 +11591,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "7a7b9a344077b6d8e0072fa31d22fe5f14d944e0cbc4b567e8dd0d0deb19eb02", "iv": "96006191169a61c9896db5bb575dcb86"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "31fc5a5371cd2259c5ba4f27a1dc31b533049893e3f859d5e4dd033a9d011217", "iv": "92aa7ef352343250fb2d02c22d47d851"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11623,7 +11623,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "64add77a43fdde0a5f333720a9e49a20650d81114c68060706be14542ae2533d", "iv": "0232748998e80e3263c8d6922a7e7694"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "ee35de572ae6ee83de652eea881f15e80aeac901ffbf8b016a44e5aa6c51fc48", "iv": "ca2e48ce280664f5717cffe11fce89c6"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11655,7 +11655,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "2d682bf9ff67116449801229192f32ae0a1d8a300bc6ae38395386d145d645dc", "iv": "822ed54226f238a9a114ef94da0a2f91"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "efbc033022d4fbaf3c7ba7a7bd0abe78f81f066e07654c1e507cb6b0794b4873", "iv": "f11fd9f31a145fdc908e60707a931413"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11666,7 +11666,7 @@
   "version": "7.1.2",
   "build": "11D257",
   "released": "2014-06-30",
-  "status": "untested",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS7.1/031-4816.20140627.XQbdQ/iPhone4,1_7.1.2_11D257_Restore.ipsw", "sha1": "9b3262966f26568cbeb3cba03b853179422c8e8b", "bytes": 1308420862},
   "keys": {
    "rootfs": {"file": "058-4365-009.dmg", "key": "9147090b03e8f0888e74676c6a23eacd8c857ea26b7824c06563dbc1e9040857aa2e8253"},
@@ -11687,7 +11687,7 @@
    "LLB": {"file": "LLB.n94ap.RELEASE.img3", "key": "38ff6f2b6c26ae4b49b19a120d418eb417f8825083af9e5b5d052c50f3a2982a", "iv": "ef1f67a8e83b1c303a438ef2731c6a52"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "92bb9cc5aa49eb3fbff5291ff241d7d5f2c1f3281baa3d53223c92af09219b8b", "iv": "888ef32418baf4e29a374dfb6d56b61a"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11719,7 +11719,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "2e39014b5792e4765d587a61bd75ed1bf6129334b3eb9d4c54e5e780e41fefcf", "iv": "64609d56c927f74ed6fdef6b28c9ebd0"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "f28092733745e65a111c67b5f47f33f6f3fb530f5782597e8de9d08c64bc3b2b", "iv": "3005f7276292814c2bc43daa01658536"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11751,7 +11751,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "1980c51f432b6d56b93f21e750236babc38c767d915c062924fb0ed036fac721", "iv": "bb4fcd5ce14996269f5e75ddc8a6bb28"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "b8cd7917808e70ac54b88ad9a7e82893f5d02938efe9a8c9a76000d8330b33c2", "iv": "2729ecdd72f1c73ea36d952fb2b567ab"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11783,7 +11783,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "1980c51f432b6d56b93f21e750236babc38c767d915c062924fb0ed036fac721", "iv": "bb4fcd5ce14996269f5e75ddc8a6bb28"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "b8cd7917808e70ac54b88ad9a7e82893f5d02938efe9a8c9a76000d8330b33c2", "iv": "2729ecdd72f1c73ea36d952fb2b567ab"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11815,7 +11815,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "41d5b9ced3351c3cf8ce65d0b0944452f1dca90dc27c61d0714820d0c7c3cdc0", "iv": "da2179c75e43b2d17ed60dcf910080f4"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "668f3c9bc13b88b6350d653e0c8a63faa38c2e384bb06c73dd669897643d63ef", "iv": "624820ad2d142ff67a8c5b39bd018a26"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11847,7 +11847,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "011e788254710f0d580e358cd0b6bee2e2a9441d06a53e9968fa67d66d219cd8", "iv": "5d76dca6b4beb14e16dcb015a2d4a879"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "f0cb40ab18235c7e2f4149322e4cef77b785a823a8f7f04f2143c892f0946169", "iv": "d3a856a0792f0ee97597cdedd5f948df"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11879,7 +11879,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "011e788254710f0d580e358cd0b6bee2e2a9441d06a53e9968fa67d66d219cd8", "iv": "5d76dca6b4beb14e16dcb015a2d4a879"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "f0cb40ab18235c7e2f4149322e4cef77b785a823a8f7f04f2143c892f0946169", "iv": "d3a856a0792f0ee97597cdedd5f948df"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11911,7 +11911,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "57318517fa98f72e18554893c0b1d4e08e8de75ed19fc825aec0d2ed59eeab46", "iv": "76143ac3342f786e1273b65237b0ab71"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "7d1d3ddb7c646b9e2e234992bbe5280a31b973e80b59c657287ac8ed6ce9b230", "iv": "c12fc4bc84f824d690a22bc93f7e3764"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11943,7 +11943,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "ee55386f1e175ac76e479e6fca8e1adfb53fa66d820740d3197e96b3b01798cc", "iv": "848e96d5ebc26a1902ec48e2b05e382e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "8e9c292c051aaa11cef12af93d5488768b5183f8b7e40eca83b080f46d009b53", "iv": "fc0f3166c31c0a060114dbe7bf4b7e42"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -11975,7 +11975,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "f2a402f7ac7d9df25304aa4b77fb2c68a93cb0814720f0a557a96d1ea5d81898", "iv": "a9b46c5219df10458f75c1b8d3848063"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "ab33fc9a8939e367a3316151e57fb48ebc869e353aaee35676d1c3903614d09f", "iv": "05463dfb9a4adeaff5f1702f962a22cd"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12007,7 +12007,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "ab8660b67200dc8884e8a3041226fdece9b552706b3df3b4981282f2b34a4da1", "iv": "225b9ed4a0241d9c4d8ceedee2714a04"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "95077e033cd30975ce2cb9276f8a3087173feb0394717c40669d7079b0f8c623", "iv": "570be46bad4b4bec32e0bd56c1194f3d"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12039,7 +12039,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "c1458114d1f268fbf83c8f27f1c7ee9887b1e083740d6ec1d4c7e0055a4ea461", "iv": "9db6d851c38a6e22dc9d9dfb0882241f"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "6ec85be23f84e318fea9a6cf7b6fc73f79d56e087fdce71bff99baebcbff73c4", "iv": "16aa787f969353fb565c1a812462260f"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12071,7 +12071,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "e660c958535a48f5cbb2b8abb35d90a9f6eaaa1e5efd2740243356f1cb055c96", "iv": "5e749411f6490da37969ff5992d974d8"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "9e79730a03abcd0167e592e30eb0264dfd18f4cadcd150b096d51f73e2ec0cdd", "iv": "1c9dc110077e9b0687ff968b4a43d4dd"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12103,7 +12103,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "d30d2deeea24f68c6e5424f601f06fa9dd53059b684c5f2ffe81b516b8913566", "iv": "fbf4f585a75b6f8a7986704e7255225a"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "738c3f721949ff21e6a097e50d4b7865c8a3c2438283b61e0dff7f004296fc78", "iv": "891d89fab945bb9147652c0f0b7679cb"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12135,7 +12135,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "4ab529d29ff194c08e2b77553b90017ca97126a591eb889b5aca6985ffb22dc7", "iv": "80e8cd7de71d4d18f2cdaf1440558ec7"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "5653ed4e0d5cbbbd44fe65426cbc529c16ae91857f250c578805baa34a8037b9", "iv": "678337dddee4b8ececab27ed87e60397"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12167,7 +12167,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "ec38554e05f581a62606648e0c751f731d10ddea639d2a7c8d41871611995321", "iv": "9fe813ae4a5cb26b925518d02d8fd0f2"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "46bd6294c68aee933ecaca0ecf321e75a2a71e8694bf744e4163addd341c4c78", "iv": "fac850500dc8943e2f9cac12ef489b0a"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12199,7 +12199,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "3aa823ae0ccc25af45905fd2ca6fea6ed91fbc3a031c7fe92fbfcbf4cc933d96", "iv": "85db9719a857ec799fa51256eaf03e42"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "d9d84f2b62815ada0988457e5b744252d9eb35125dacf41e13a403aa84f97c3b", "iv": "691fdb7fd703695b97b4d5022db335be"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12231,7 +12231,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "5afe9f5dd76273ba1b34815de81d5e5fc264d4dc694c6f98febbc202711386a8", "iv": "2222077db0f2940fc08ab80aef1404ae"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "c227fb16190f49a4ee1b4bea967bd66a37cb3e7a81d61297ee939d9da1ad68b1", "iv": "cbba370314ad627f02a53c0819fb4407"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12263,7 +12263,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "20d3731b853329ca870c4642da9251845bd47dd418d184c2e8c50d89bc690336", "iv": "3080ff3c54d6e29ea9fd40260d53463e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "e62f5729558d098cc85b523f3512370bce2c53e290c84db07f1666ef8b896bc6", "iv": "9165961b39be9fcde69a5ef0132b1942"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12295,7 +12295,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "20d3731b853329ca870c4642da9251845bd47dd418d184c2e8c50d89bc690336", "iv": "3080ff3c54d6e29ea9fd40260d53463e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "e62f5729558d098cc85b523f3512370bce2c53e290c84db07f1666ef8b896bc6", "iv": "9165961b39be9fcde69a5ef0132b1942"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12327,7 +12327,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "20d3731b853329ca870c4642da9251845bd47dd418d184c2e8c50d89bc690336", "iv": "3080ff3c54d6e29ea9fd40260d53463e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "e62f5729558d098cc85b523f3512370bce2c53e290c84db07f1666ef8b896bc6", "iv": "9165961b39be9fcde69a5ef0132b1942"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12359,7 +12359,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "056bdb80cacd828f9aab9a52548019ed5bd5a49fbca64a8523f65eed02460b8e", "iv": "9831f03b0807790b508a91e04abd013e"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "b4a39b63ee993b4d02d395743d4452d5e967667ffda8ad4f46de3d06b7caa3cf", "iv": "7b2ba00f9da2e3d4a42e072b25ccd16b"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12391,7 +12391,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "48dbb90b0e0d59c4fce636487580dc3671e7632c5e85889efa8ad72809c4f408", "iv": "933babe539392ae45004193ed316a9f6"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "ac601b4fbd96ed2109b2fdc76d4d0fc346e8f0412def19d1aee656149a571a80", "iv": "35e9a60d923293e2a819cd371f76ac1e"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12423,7 +12423,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "12e94ab5d232f7a63d7c0851557b991d931aec92d1f1f24578813c02bd393dad", "iv": "53c2a8f578f1b974b71a04c3a42a36f2"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "d74a59caad082a4cbc71ff1f2fc2379b5bee6a40cda3f0efd02eb205ac7771dd", "iv": "be20e2e1b1ef3b4b48a9317b5319d42c"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12455,7 +12455,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "df576bda22a146bf88c1d7d745ae51ff61e688c23f1e625da22f73600fe433ab", "iv": "754c3721668fc7aee3012215a80c593f"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "87ef27a016fd8c0f61727b89d770d51387622e13a0ef9bfbcbcbfd92f4c09768", "iv": "a5a0e378e2a3af395be60967439814df"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  },
@@ -12487,7 +12487,7 @@
    "LLB": {"file": "LLB.n94.RELEASE.img3", "key": "b9eb16e7f6789beecb9a7f39ad840fa8d1d3465f534acb809caca6d9b9ded624", "iv": "ad793b244776414ba83083cf50462dc2"},
    "RecoveryMode": {"file": "recoverymode@2x~iphone-30pin.s5l8940x.img3", "key": "6cdfa19cf4f1323380e95730df547755b4d1c9dafc592b4f9c0dce75f656044d", "iv": "b03b32272e2d3bf95e335f3f02636ad2"}
   },
-  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": false}},
+  "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  }
