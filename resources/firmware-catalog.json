@@ -12466,7 +12466,7 @@
   "version": "9.3.6",
   "build": "13G37",
   "released": "2019-07-22",
-  "status": "untested",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://updates.cdn-apple.com/2019/ios/041-80043-20190722-6C65AD27-69D8-499C-BC15-DE7AC74DE2BD/iPhone4,1_9.3.6_13G37_Restore.ipsw", "sha1": "6ccddbfdf4a0d6747924252d379ad6d52f7d4ea8", "bytes": 1613420044},
   "keys": {
    "rootfs": {"file": "058-48374-040.dmg", "key": "66aa77da612711b942ff984d91d7a657c57bb3510b284c592b86d0f93587fe09884ec669"},

@@ -202,6 +202,8 @@ pub const DEAD_SERVICE_JOBS: [&str; 13] = [
 pub const APPSYNC_PATH: &str = "usr/lib/libappsync.dylib";
 pub const APPSYNC_LAUNCHER_PATH: &str = "usr/libexec/appsync-launch";
 pub const DYLD_OVERRIDE: &str = "System/Library/Caches/com.apple.dyld/enable-dylibs-to-override-cache";
+pub const DYLD: &str = "usr/lib/dyld";
+pub const LAUNCHD: &str = "sbin/launchd";
 pub const LOCKDOWND: &str = "usr/libexec/lockdownd";
 /// iOS 8 moved activation out of lockdownd into a daemon of its own (8.x's, then 9.x's).
 const ACTIVATION_DAEMONS: [&str; 2] = [
@@ -525,6 +527,10 @@ pub fn build_k48(
     root_owned.extend(jobs.iter().map(|j| job(j)));
     root_owned.extend(tools.iter().map(|t| t.1.to_string()));
     drop(fw);
+    if (o.guest_tools || o.appsync) && product_major >= 8 {
+        allow_inserted_libraries(&mut ed, log)?;
+        root_owned.extend([DYLD.to_string(), LAUNCHD.to_string()]);
+    }
     launchd_cache::update(&mut ed, &dyld_cache("armv7"), log)?; // after the last edit to a job
     remove_junk(&mut ed)?;
     ed.commit()?;
@@ -896,7 +902,7 @@ pub fn install_ca_ogl(
 /// dyld's enable-dylibs-to-override-cache switch, so a file installed over a cached image loads. Fails closed if this
 /// dyld has no such switch.
 pub fn set_override_switch(ed: &mut Editor, image: &str) -> Result<()> {
-    let dyld = ed.read("usr/lib/dyld")?;
+    let dyld = ed.read(DYLD)?;
     let needle = format!("/{DYLD_OVERRIDE}\0");
     if !dyld.windows(needle.len()).any(|w| w == needle.as_bytes()) {
         let name = image.rsplit('/').next().unwrap_or(image);
@@ -905,6 +911,48 @@ pub fn set_override_switch(ed: &mut Editor, image: &str) -> Result<()> {
         ));
     }
     ed.write(DYLD_OVERRIDE, Vec::new(), None)
+}
+
+/// Makes dyld honor DYLD_INSERT_LIBRARIES in every program again, which it_typein and AppSync load by: 8.x's and 9.x's
+/// drops the DYLD_ variables of any program whose signature the kernel enforces, and that is all of them. Before that,
+/// 9.x's launchd takes them out of a job's environment.
+fn allow_inserted_libraries(ed: &mut Editor, log: &dyn Fn(&str)) -> Result<()> {
+    let mut launchd = ed.read(LAUNCHD)?;
+    if let Some(at) = refused_prefix(&launchd) {
+        launchd[at] = b'-'; // the prefix of no variable
+        ed.write(LAUNCHD, activation::signed(&launchd)?, None)?;
+        log("launchd: jobs keep their DYLD_ variables");
+    }
+    let mut dyld = ed.read(DYLD)?;
+    let Some(at) = ignore_variables_flag(&dyld) else {
+        log("warning: this dyld's test for ignoring DYLD_ variables wasn't found: typing and AppSync may not load");
+        return Ok(());
+    };
+    dyld[at] = 0;
+    ed.write(DYLD, activation::signed(&dyld)?, None)?;
+    log("dyld: inserted libraries load in every program");
+    Ok(())
+}
+
+/// Where launchd holds the prefix of the variables it refuses (the last character of its one `DYLD_`), if it refuses any:
+/// 8.x's doesn't. None unless there is exactly one.
+fn refused_prefix(launchd: &[u8]) -> Option<usize> {
+    let find = |text: &[u8]| -> Vec<usize> { launchd.windows(text.len()).enumerate().filter(|(_, w)| *w == text).map(|(i, _)| i).collect() };
+    let prefix = find(b"\0DYLD_\0");
+    (prefix.len() == 1 && !find(b"Disallowing environment variable").is_empty()).then(|| prefix[0] + 5)
+}
+
+/// Where dyld sets `ignore the DYLD_ variables` to 1: the constant of the `moveq rX, #1` in
+/// `(flags & (CS_ENFORCEMENT | CS_GET_TASK_ALLOW)) == CS_ENFORCEMENT`, that is `cmp.w rN, #0x1000; it eq; moveq rX, #1`,
+/// where the compiler may put another instruction or two before the `it`. None unless there is exactly one.
+fn ignore_variables_flag(dyld: &[u8]) -> Option<usize> {
+    let is_compare = |c: &[u8]| c[0] & 0xf0 == 0xb0 && c[1..] == [0xf5, 0x80, 0x5f];
+    let mut found = (0..dyld.len().saturating_sub(16)).step_by(2).filter(|&i| is_compare(&dyld[i..i + 4])).filter_map(|i| {
+        let set = (i + 4..i + 12).step_by(2).find(|&j| dyld[j..j + 2] == [0x08, 0xbf])? + 2;
+        (dyld[set] == 1 && dyld[set + 1] & 0xf8 == 0x20).then_some(set)
+    });
+    let at = found.next()?;
+    found.next().is_none().then_some(at)
 }
 
 // ---- The data volume's seeds
@@ -1006,4 +1054,29 @@ pub fn seed_data(
         })?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 8.4.1's and 9.3.6's code for it is found; code setting another value, or two candidates, is left alone.
+    #[test]
+    fn finds_dylds_ignore_variables_flag() {
+        let v841 = [0xb0, 0xf5, 0x80, 0x5f, 0xcb, 0xf8, 0x48, 0x20, 0x08, 0xbf, 0x01, 0x21];
+        let v936 = [0xb0, 0xf5, 0x80, 0x5f, 0x08, 0xbf, 0x01, 0x25];
+        let program = |code: &[u8]| [&[0u8; 8], code, &[0u8; 24]].concat();
+        assert_eq!(ignore_variables_flag(&program(&v841)), Some(18));
+        assert_eq!(ignore_variables_flag(&program(&v936)), Some(14));
+        assert_eq!(ignore_variables_flag(&program(&[0xb0, 0xf5, 0x80, 0x5f, 0x08, 0xbf, 0x00, 0x25])), None);
+        assert_eq!(ignore_variables_flag(&program(&[&v841[..], &v936[..]].concat())), None);
+    }
+
+    /// 9.x's launchd, which says it refuses variables, has its prefix found; 8.x's is left alone.
+    #[test]
+    fn finds_launchds_refused_prefix() {
+        let v936 = b"Disallowing environment variable: %s\0DYLD_\0LD_LIBRARY_PATH\0";
+        assert_eq!(refused_prefix(v936).map(|at| v936[at]), Some(b'_'));
+        assert_eq!(refused_prefix(b"value\0DYLD_\0LD_LIBRARY_PATH\0"), None);
+    }
 }

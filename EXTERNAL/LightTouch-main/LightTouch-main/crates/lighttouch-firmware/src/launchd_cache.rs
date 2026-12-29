@@ -4,7 +4,7 @@
 use crate::error::Result;
 use crate::hfs::Editor;
 use crate::macho::{c_bytes, le32, LC_SEGMENT};
-use crate::plistedit::{self, Format};
+use crate::plistedit::{self, dict, Format};
 use crate::shared_cache::DyldSharedCache;
 use crate::system_edits::DAEMONS;
 use plist::{Dictionary, Value};
@@ -13,6 +13,8 @@ use std::ops::Range;
 const IMAGE: &str = "/System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib";
 const SECTION: &[u8] = b"__xpcd_cache";
 const JOBS: &str = "LaunchDaemons";
+/// The start of the names of the jetsam properties, launchd's per-board limits for each job.
+const LIMITS: &str = "com.apple.jetsamproperties.";
 
 /// Makes the job cache in the shared cache at `cache` agree with the volume's LaunchDaemons folder: edited jobs
 /// replaced, new ones added, disabled and removed ones left out. Does nothing before iOS 8, which has no such cache.
@@ -29,6 +31,7 @@ pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
         return Err(crate::unsupported!("launchd's job cache has no {JOBS}"));
     };
 
+    allow_unlisted_jobs(ed, log)?;
     let mut jobs = Dictionary::new();
     let (mut edited, mut added) = (0, Vec::new());
     for name in ed.list(DAEMONS)?.into_iter().filter(|n| n.ends_with(".plist")) {
@@ -58,6 +61,29 @@ pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
     shared.data[place.start + bytes.len()..place.end].fill(0);
     ed.write(cache, std::mem::take(&mut shared.data), None)?;
     log(&format!("launchd's job cache: {edited} jobs edited, {left_out} left out, added {}", added.join(", ")));
+    Ok(())
+}
+
+/// Lets launchd run daemons Apple doesn't know. From iOS 9 on it runs only those the jetsam properties mark
+/// `ExecuteAllowed`, and their `Global` entry, which stands for every daemon not listed, says no: it_boot, the agent it
+/// loads and any daemon added later were refused without a word.
+fn allow_unlisted_jobs(ed: &mut Editor, log: &dyn Fn(&str)) -> Result<()> {
+    for name in ed.list(DAEMONS)?.into_iter().filter(|n| n.starts_with(LIMITS)) {
+        let path = format!("{DAEMONS}/{name}");
+        let unlisted = |d: &Dictionary| {
+            let daemons = d.get("Version4")?.as_dictionary()?.get("Daemon")?.as_dictionary()?;
+            daemons.get("Default")?.as_dictionary()?.get("Global")?.as_dictionary()?.get("ExecuteAllowed")?.as_boolean()
+        };
+        if plistedit::read(ed, &path)?.as_ref().and_then(unlisted) != Some(false) {
+            continue;
+        }
+        plistedit::rewrite(ed, &path, |d| {
+            let daemons = dict(dict(d, "Version4"), "Daemon");
+            dict(dict(daemons, "Default"), "Global").insert("ExecuteAllowed".into(), true.into());
+            Ok(())
+        })?;
+        log(&format!("{name}: daemons it doesn't list may run"));
+    }
     Ok(())
 }
 

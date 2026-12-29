@@ -502,7 +502,8 @@ static bool conditional_initializer(const Image *m, size_t o, uint32_t va, Match
     return true;
 }
 /* 9.x asks twice, `cmp; bne past; bl; cmp; beq shortcut`: the first branch, taken when the unit is not
- * one to hactivate, goes to the shortcut instead. `o`, `va`: the second compare. */
+ * one to hactivate, goes to the shortcut instead. Changing only the second branch, which the first jumps
+ * over, left 9.3.6 unactivated, and SpringBoard opened Setup. `o`, `va`: the second compare. */
 static bool guarded_shortcut(const Image *m, size_t o, uint32_t va, uint32_t past, uint32_t target, Match *out) {
     if (!text_address(m, va - 8, 8))
         return false;
@@ -517,8 +518,8 @@ static bool guarded_shortcut(const Image *m, size_t o, uint32_t va, uint32_t pas
     encode16(out->replacement, (uint16_t)(0xe000 | (((uint32_t)delta >> 1) & 2047)));
     return true;
 }
-/* The paths that fit, the last one in `out`. `late`: the 8.x and 9.x forms too (a branch on not equal, a
- * second guard), looked for only where the older ones find nothing. */
+/* The paths that fit, the last one in `out`. `late`: 8.x's form too (a branch on not equal), looked for
+ * only where the older ones find nothing. */
 static unsigned scan(const Image *m, bool late, Match *out) {
     Match result = {0};
     unsigned count = 0;
@@ -549,7 +550,7 @@ static unsigned scan(const Image *m, bool late, Match *out) {
                 if (fall || take) {
                     result = (Match){.off = o + 2, .va = va + 2, .target = target, .width = width, .isa = "thumb"};
                     count++;
-                    if (late && take && guarded_shortcut(m, o, va, va + 2 + width, target, &result))
+                    if (take && guarded_shortcut(m, o, va, va + 2 + width, target, &result))
                         continue;
                     if (fall) {
                         encode16(result.replacement, 0xbf00);
