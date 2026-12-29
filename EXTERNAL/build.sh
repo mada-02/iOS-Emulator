@@ -7,6 +7,7 @@
 # Steps, in the order "all" runs them:
 #   toolchain    (once) updates MSYS2 and installs the UCRT64 packages the other steps need
 #   ffmpeg       FFmpeg 9.0.1 with qemu-ios's two H.264 patches (avcodec-63, avutil-61), into EXTERNAL/build/prefix
+#   openssl      MSYS2's OpenSSL 3.6.5 (libcrypto-3, libssl-3), into EXTERNAL/build/prefix
 #   engine       libqemu-arm.dll (qemu-ios, with the iPhone 4S machine), into EXTERNAL/build/dll
 #   firmwarekit  firmwarekit.exe (LightTouch's lighttouch-firmware), into EXTERNAL/rust/target
 #   helpers      the iPhone 4S's install helpers it_install and it_keybag, into EXTERNAL/build/helpers
@@ -18,11 +19,14 @@
 set -e
 
 # Re-run as a UCRT64 login shell, which puts EXTERNAL/msys64/ucrt64/bin (gcc, clang, cargo, python) on PATH.
-HERE=$(cd "$(dirname "$0")" && pwd)
+# Until then only bash's own commands are there (no dirname or env).
+HERE=$(cd "${0%[/\\]*}" && pwd)
 if [ "$MSYSTEM" != UCRT64 ]; then
-    exec env MSYSTEM=UCRT64 CHERE_INVOKING=1 "$HERE/msys64/usr/bin/bash.exe" -l "$HERE/build.sh" "$@"
+    export MSYSTEM=UCRT64 CHERE_INVOKING=1
+    exec "$HERE/msys64/usr/bin/bash.exe" -l "$HERE/build.sh" "$@"
 fi
 
+unset GIT_DIR                                    # init.bat's, which would mislead the git that meson runs
 P=$(cd "$HERE/.." && pwd)                        # the project
 SRC=$P/EXTERNAL/qemu-ios-main/qemu-ios-main      # the engine's source
 FW=$P/EXTERNAL/LightTouch-main/LightTouch-main   # firmwarekit's source
@@ -33,8 +37,8 @@ U=/ucrt64/bin
 step_toolchain() {
     pacman --noconfirm -Syuu
     pacman --noconfirm -Syuu
-    pacman --noconfirm --needed -S make patch diffutils \
-        mingw-w64-ucrt-x86_64-{toolchain,pkgconf,meson,ninja,python,glib2,pixman,libgcrypt,SDL2,glew,zlib,openssl} \
+    pacman --noconfirm --needed -S make patch diffutils git \
+        mingw-w64-ucrt-x86_64-{toolchain,pkgconf,meson,ninja,python,glib2,pixman,libgcrypt,SDL2,glew,zlib} \
         mingw-w64-ucrt-x86_64-{clang,lld,nasm,dtc,rust}
 }
 
@@ -54,6 +58,15 @@ step_ffmpeg() {
         --disable-avdevice --disable-avformat --disable-avfilter --disable-swscale --disable-swresample \
         --enable-decoder=aac,mp3,alac,h264 --enable-shared --disable-static
     make -j"$(nproc)" && make install
+}
+
+# The app's proxy and libimobiledevice are linked against OpenSSL 3, so the engine is too, whatever MSYS2 has by now.
+step_openssl() {
+    local package=mingw-w64-ucrt-x86_64-openssl-3.6.5-1-any.pkg.tar.zst
+    mkdir -p "$B/prefix" && cd "$B"
+    [ -f $package ] || curl -L --fail -o $package https://repo.msys2.org/mingw/ucrt64/$package
+    echo "773e021ebad83f14b5c103db467411e8ff064663e1c7e7f730e2be72f4117064  $package" | sha256sum -c
+    bsdtar -xf $package -C "$B/prefix" --strip-components 1 ucrt64
 }
 
 step_engine() {
@@ -87,7 +100,7 @@ closure() {
     while [ ${#queue[@]} -gt 0 ]; do
         f=${queue[0]}; queue=("${queue[@]:1}")
         for d in $(objdump -p "$f" | sed -n 's/.*DLL Name: //p' | tr -d '\r'); do
-            for dir in "$B/prefix/bin" "$U"; do
+            for dir in "$B/prefix/bin" "$U"; do   # the prefix first: FFmpeg and OpenSSL
                 if [ -f "$dir/$d" ] && [ -z "${seen[$d]}" ]; then seen[$d]=$dir/$d; queue+=("$dir/$d"); break; fi
             done
         done
@@ -101,7 +114,7 @@ step_install() {
     dlls=$(closure "$B/dll/libqemu-arm.dll")
     for to in "$P/resources" "$P"/build/*/resources; do
         [ -d "$to" ] || continue
-        cp "$B/dll/libqemu-arm.dll" $dlls "$U/libssl-3-x64.dll" "$R/target/x86_64-pc-windows-gnu/release/firmwarekit.exe" "$to/"
+        cp "$B/dll/libqemu-arm.dll" $dlls "$B/prefix/bin/libssl-3-x64.dll" "$R/target/x86_64-pc-windows-gnu/release/firmwarekit.exe" "$to/"
         cp "$B/helpers/it_install" "$to/guest-tools/it_install-n94"
         cp "$B/helpers/it_keybag" "$to/guest-tools/it_keybag-n94"
         rm -f "$to/zlib1.dll"                    # the msvcrt zlib the old engine used; libz-1.dll replaces it
@@ -124,11 +137,11 @@ EOF
     )
 }
 
-[ $# -gt 0 ] || { sed -n '2,17p' "$0"; exit 1; }
+[ $# -gt 0 ] || { sed -n '2,18p' "$0"; exit 1; }
 for step in "$@"; do
     case $step in
-        all) step_ffmpeg; step_engine; step_firmwarekit; step_helpers; step_install ;;
-        toolchain|ffmpeg|engine|firmwarekit|helpers|install) step_$step ;;
+        all) step_ffmpeg; step_openssl; step_engine; step_firmwarekit; step_helpers; step_install ;;
+        toolchain|ffmpeg|openssl|engine|firmwarekit|helpers|install) step_$step ;;
         *) echo "unknown step: $step"; exit 1 ;;
     esac
 done
