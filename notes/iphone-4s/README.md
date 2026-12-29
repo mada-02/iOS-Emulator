@@ -39,10 +39,16 @@ iPod touch 2G couldn't be prepared by hand because `firmwarekit` needs its boot 
    killed halfway. Started over from an empty `state\`, it was fine.
 2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
    doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2`.
-3. **Wrong checksums:** 5.0's SHA-1 in the catalog was wrong (Apple's own ETag matched the download), so the app would have
+3. **9.3.6 feels slow** (the user's impression, not measured). Measure it with `LT_FRAME_PATH`: the same drag on 6.1.3, 8.4.1
+   and 9.3.6, then 9.3.6 without `it_typein`, which now loads into every process there and polls every 25 ms in apps. Other
+   suspects: guest GL calls take turns (`gles_call_lock`), iOS 9's blur, and indexing after the first boot.
+4. **Wrong checksums:** 5.0's SHA-1 in the catalog was wrong (Apple's own ETag matched the download), so the app would have
    refused it. It's fixed; the versions that were never downloaded could have the same fault.
-4. Then the other versions, jailbreaking on 5 to 7, and the other A5s: iPad 2, iPod touch 5, iPad mini. The last two use
+5. Then the other versions, jailbreaking on 5 to 7, and the other A5s: iPad 2, iPod touch 5, iPad mini. The last two use
    a BCM4334 (USB `0a5c:bd1a`), which `bcm43xx_usb.c` could grow into.
+
+Apart from the 4S, an idea the user asked about: an old iPod look for the window. It needs no Qt: ImGui can draw it (a small
+theme file with a glossy bar, list rows and a title bar). Not started; ask first whether the sidebar changes too.
 
 An interrupted first boot (iOS is still behind its progress bar) brings Setup back on 7.1.2. The first boot takes about 2
 minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
@@ -112,6 +118,7 @@ tools\bp.py                                           breakpoints in the guest: 
 tools\replay.ps1 -Id n94ap-12H321 -Resources res1     a failed preparation's install boot again, with the engine's trace events
 tools\agentapp.ps1, then crash.ps1 -Device 841        a throwaway app with raw agent requests; iOS's newest crash report
 tools\xr.py, kfn.py, dsc.py, xpcd.py                  kernels, the shared cache and launchd's list, disassembled
+tools\macho.py                                        a stripped program (launchd, dyld, SpringBoard) with its strings and imports named
 tools\sel.py, objc.py                                 selectors at a crash's addresses; the EAGL classes' methods, ours or Apple's
 ```
 
