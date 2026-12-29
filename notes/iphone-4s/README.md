@@ -4,17 +4,8 @@ Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3
 
 ## Where it was left (2026-12-29)
 
-Everything is committed and pushed. 8.4.1 was the last thing finished; 9.3.6's guest tools (problem 1) are next. Nothing about
-it has been tried yet. What is known:
-
-- `serial.log` has no `it_boot` line on 9.3.6 at all, while 8.4.1, prepared the same way, has one ("it_boot: package 36").
-- The preparation log says the job was added: "launchd's job cache: 3 jobs edited, 14 left out, added com.qemu.it-boot.plist,
-  com.qemu.it-typein.plist", and "launchctl: from the restore ramdisk".
-- SpringBoard's job, edited in the same list, does take effect, so launchd reads the list.
-- So look at the job itself first: the entry as 9.x has it (`xpcd.py` on `bin9\cache`, and on a prepared device's cache), then
-  whether 9.x starts `it_boot` and it dies early (a crash report, or launchd's own messages: `launchd` is in `bin9`).
-- Without the agent there's no shell on 9.3.6. The "Trust This Computer?" question can be answered by tapping Trust (about
-  0.29,0.62), after which `--syslog` and `info` should work.
+9.3.6 works: guest tools, home screen without Setup, typing, `info` and clean shutdowns. 8.4.1's typing works too. Next is the
+kernel panic seen once on 9.3.6 (problem 1), then the "Trust This Computer?" question (problem 2).
 
 ## What works
 
@@ -27,35 +18,49 @@ it has been tried yet. What is known:
 | 7.1.2 (11D257) | yes | home screen | yes | yes | yes: Safari loaded example.com |
 | 8.4.1 (12H321) | yes | home screen | yes | yes | yes (an address; no page tried) |
 | 9.0 (13A344) | yes | never booted | - | - | - |
-| 9.3.6 (13G37) | yes | its interface, on Setup | yes | **no** (problem 1) | yes (an address) |
+| 9.3.6 (13G37) | yes | home screen | yes | yes | yes (an address) |
 
-Also checked: save and restore on 6.1.3 (Wi-Fi included), 5.1.1 and 7.1.2; the shell on 6.1.3 and 8.4.1; typing on 6.1.3 and 7.1.2.
+Also checked: save and restore on 6.1.3 (Wi-Fi included), 5.1.1 and 7.1.2; the shell on 6.1.3, 8.4.1 and 9.3.6; typing on 6.1.3, 7.1.2,
+8.4.1 and 9.3.6.
 The binaries in `resources/` were checked last, without MSYS2 on PATH, on 6.1.3 (with a save and restore) and on the
 iPhone 4 with 7.1.2; both unlocked to their home screens with Wi-Fi.
 
-**Not checked:** jailbreaking with these changes (any version), the window (only `--run` was used), and every device other
+**Not checked:** installing an app on 8.x and 9.x (AppSync loads the way typing does, which works now), jailbreaking with these changes (any version), the window (only `--run` was used), and every device other
 than the 4S and the iPhone 4. The activation, Setup and guest tools code in firmwarekit is shared with those, and the
 iPod touch 2G couldn't be prepared by hand because `firmwarekit` needs its boot ROM (the app downloads it: use `--prepare`).
 
 ## Open problems, in the order to take them
 
-1. **9.3.6 doesn't start the guest tools:** no `it_boot` line in `serial.log`, though firmwarekit adds its job to launchd's
-   list (`launchd_cache.rs`) and the same works on 8.4.1. So no shell, typing or clean shutdown. Compare the two lists
-   with `xpcd.py`, then what 9.x's launchd wants of a job.
-2. **9.3.6 still opens Setup** ("Hello", then "Update Completed") in spite of `ForceNoBuddy` and `SetupVersion` 10. The
-   file on the device hasn't been read yet, which needs problem 1. 8.4.1, with the same keys, goes to its home screen.
-3. **8.4.1's typing:** `ui.dump` says `it_typein` didn't answer. The Trust question was on screen at the time, so try
-   again without it.
-4. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer.
-5. **Wrong checksums:** 5.0's SHA-1 in the catalog was wrong (Apple's own ETag matched the download), so the app would have
+1. **A kernel panic on 9.3.6,** once in six first boots (one of them cut short): `vm_page_check_pageable_safe: trying to add page from compressor
+   object`, 3.5 minutes in. By its call chain, a kernel thread touched compressor memory with no page behind it (a zero-fill
+   fault from the abort handler); why isn't known. Not a matter of the typing library, which didn't load on that device. iOS restarted and went on.
+   To catch it: a breakpoint on `panic` (0x80020ec0) with `bp.py`, for the faulting address and the thread.
+   That device later started without launchd ever leaving on-demand mode (no `it_boot`, no audio), after a boot of it was
+   killed halfway. Started over from an empty `state\`, it was fine.
+2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
+   doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2`.
+3. **Wrong checksums:** 5.0's SHA-1 in the catalog was wrong (Apple's own ETag matched the download), so the app would have
    refused it. It's fixed; the versions that were never downloaded could have the same fault.
-6. Then the other versions, jailbreaking on 5 to 7, and the other A5s: iPad 2, iPod touch 5, iPad mini. The last two use
+4. Then the other versions, jailbreaking on 5 to 7, and the other A5s: iPad 2, iPod touch 5, iPad mini. The last two use
    a BCM4334 (USB `0a5c:bd1a`), which `bcm43xx_usb.c` could grow into.
 
 An interrupted first boot (iOS is still behind its progress bar) brings Setup back on 7.1.2. The first boot takes about 2
 minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
+
 ## What was found and changed
 
+- **iOS 9 refuses daemons Apple didn't list:** its launchd runs a job only if the jetsam properties
+  (`com.apple.jetsamproperties.N94.plist`, also in launchd's list) mark it `ExecuteAllowed`, and the `Global` entry, for
+  the ones not listed, says no. Nothing is logged. `launchd_cache.rs` sets it to yes, which covers `it_boot`, the agent it
+  loads and daemons added later. It keeps `Override`'s `Global` limits (5 MB while inactive) for them.
+- **9.3.6 opened Setup because it wasn't activated:** SpringBoard asks `BYSetupAssistantNeedsToRun` (`ForceNoBuddy`), then
+  `brickedDevice`. `activation.c` changed the second of two branches in `mobileactivationd`, which the first jumps over. Its
+  log, `/private/var/mobile/Library/Logs/mobileactivationd/mobileactivationd.log.0`, says `Activation State: ...`.
+- **9.x's launchd takes `DYLD_` variables out of a job's environment** before dyld sees them (`launchctl print
+  system/com.apple.SpringBoard` shows what is left). `refused_prefix` changes the one string it compares them with.
+- **8.x and 9.x ignored `DYLD_INSERT_LIBRARIES` everywhere:** dyld drops it from programs with `CS_ENFORCEMENT` (0x1000 in
+  `csops`' flags) and no get-task-allow, which is all of them, whatever the boot arguments. So neither typing nor AppSync
+  loaded. `allow_inserted_libraries` (`system_edits.rs`) changes the one constant in dyld and signs it again.
 - **8.4.1's install panic:** iOS 8 keeps placeholders in the EHCI's periodic list, queue heads with no microframe to run
   in (S-mask 0) and no transfer. QEMU ran them, reading the "transfer" from address 0 (`hcd-ehci.c`).
 - **SpringBoard on 8.x and 9.x:** firmwarekit sent its output to `/dev/console`, which 8.x's launchd opens as `mobile` and
@@ -82,7 +87,9 @@ minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
 - **Activation** knows 8.x's and 9.x's activation daemons. **Setup** needs `SetupVersion` 7 on 8.4.1 and 10 on 9.3.6.
 - iOS 7 and later may ask "Trust This Computer?". The app now says so instead of "Pairing dialog response pending".
 
-Worth knowing: `hsic-debug=0xffff hsic-debug-wlan=0xffff` in the boot arguments makes 5.x's kernel log each step of the chip's
+Worth knowing: launchd starts `RunAtLoad` jobs only once nothing holds it in on-demand mode (`launchctl print system`, `on-demand
+count`); in `serial.log`, `[HPark] RcMgr::AddFirmware` (the audio daemon) marks that moment, and `it_boot` follows it.
+`hsic-debug=0xffff hsic-debug-wlan=0xffff` in the boot arguments makes 5.x's kernel log each step of the chip's
 USB port. On 8.x, `launchctl print system/<job>` (a `shell` request with `"sh":false`) says why a job doesn't start.
 Crash reports are in `/private/var/mobile/Library/Logs/CrashReporter`: `crash.ps1` prints the newest, and `sel.py` names the
 selectors used at its addresses.
@@ -108,11 +115,15 @@ tools\xr.py, kfn.py, dsc.py, xpcd.py                  kernels, the shared cache 
 tools\sel.py, objc.py                                 selectors at a crash's addresses; the EAGL classes' methods, ours or Apple's
 ```
 
-Test devices: 500 (5.0), 511 (5.1.1), 613 (6.1.3), 700 (7.0), 712 (7.1.2), 841 (8.4.1), 900 (9.0), 936 (9.3.6), 90712 (iPhone 4,
-7.1.2). 712, 841 and 936 are from the current build; 700 and 900 must be prepared again (boot argument, SpringBoard's job).
+Test devices: 500 (5.0), 511 (5.1.1), 613 (6.1.3), 700 (7.0), 712 (7.1.2), 842 (8.4.1), 900 (9.0), 940 (9.3.6), 90712 (iPhone 4,
+7.1.2). 712, 842 and 940 are from the current build; 700 and 900 must be prepared again (boot argument, SpringBoard's job).
+Snapshots to start from: `booted` on 842, `good` on 940. 841 and 936 to 939 are from before the last fixes and can go (939's
+snapshot `home` is the one with launchd stuck in on-demand mode).
 
 What cost time, so that it doesn't again:
 
+- **One emulator at a time** on this 12 GB PC when a browser is open: two at once ran it out of memory. From a snapshot, send
+  nothing for about 9 s, press Home (the display sleeps), then swipe, and give the guest agent 25 s.
 - **One run per device.** A second one, or `fresh.ps1`'s emptying of `state\`, while the first is still stopping ruins the state.
   `queue.ps1` and `fresh.ps1` wait for it.
 - **Times in a script stretch** when preparations or other devices run beside it: two devices are fine, but add 20 to 30 s to
@@ -124,5 +135,5 @@ What cost time, so that it doesn't again:
 - Commits need an identity, which this PC's git doesn't have: take the last commit's (`git log -1 --format='%an'` and `'%ae'`) into
   `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL` and the two `GIT_COMMITTER_` ones.
 
-`a5-work\app1` to `app10` and `res1` to `res10` are old test builds and can go; `app`, `appr`, `appx`, `data`, `ipsw`, `cache`, `dec`,
+`a5-work\app1` to `app14` and `res1` to `res14` are old test builds and can go; `app`, `appr`, `appx`, `data`, `ipsw`, `cache`, `dec`,
 `bin8` and `bin9` (parts of 8.4.1's and 9.3.6's systems, their shared caches among them) are still of use.
