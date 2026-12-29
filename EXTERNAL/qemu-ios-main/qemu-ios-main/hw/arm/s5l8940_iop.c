@@ -219,6 +219,8 @@ struct S5L8940IOPState {
     bool have_store;
     bool inline_aes;        /* "ppn-xor-ff-v2": the FMI's AES applied (fmi_inline_aes) */
     BlockBackend *chip[NAND_MAX_CHANNELS][NAND_MAX_CE];
+    uint8_t dirty[NAND_MAX_CHANNELS];   /* a bit per chip written since its overlay's last flush */
+    QEMUBH *flush;
 
     /* markers.json: host files served behind marker pages */
     uint8_t marker_magic[MARKER_MAGIC_LEN];
@@ -475,6 +477,34 @@ static BlockBackend *nand_open_backend(DeviceState *owner, const char *path, uin
     return blk;
 }
 
+static void nand_flush(void *opaque)
+{
+    S5L8940IOPState *s = opaque;
+
+    for (int ch = 0; ch < NAND_MAX_CHANNELS; ch++) {
+        for (int ce = 0; ce < NAND_MAX_CE; ce++) {
+            if ((s->dirty[ch] & (1u << ce)) && blk_flush(s->chip[ch][ce]) < 0) {
+                s->io_failed = true;
+            }
+        }
+        s->dirty[ch] = 0;
+    }
+}
+
+/*
+ * After a write to a chip: once the guest's command is done, qcow2's metadata goes to the OS (nand_flush), as for
+ * the A4 boards (nand_disk_flush). A killed engine then loses at most that command, not the pages of minutes
+ * whose place only its memory knew, which left the data volume unreadable. Chip files written in place (the
+ * install boot's) have no such metadata, and a flush of theirs would wait for the disk.
+ */
+static void nand_dirty(S5L8940IOPState *s, int ch, uint32_t ce)
+{
+    if (s->overlay_dir) {
+        s->dirty[ch] |= 1u << ce;
+        qemu_bh_schedule(s->flush);
+    }
+}
+
 /*
  * A chip through the overlay (nand-overlay=): state/chN-ceM.qcow2, made at the first boot, whose backing is
  * the store's chip file, so the prepared store is only ever read and erasing the device is deleting the
@@ -539,7 +569,9 @@ static BlockBackend *nand_open_overlay(S5L8940IOPState *s, const char *base, con
     qdict_put_str(o, "backing.file.driver", "file");
     qdict_put_str(o, "backing.file.filename", base);
     qdict_put_str(o, "l2-cache-size", "32M");
-    bs = bdrv_open(NULL, NULL, o, BDRV_O_RDWR | BDRV_O_UNMAP |
+    qdict_put_str(o, "l2-cache-entry-size", "4096");    /* a page's flush writes 4 KiB of L2, not a cluster */
+    /* NO_FLUSH: a flush hands the metadata to the OS without an fdatasync, so every command can have one. */
+    bs = bdrv_open(NULL, NULL, o, BDRV_O_RDWR | BDRV_O_UNMAP | BDRV_O_NO_FLUSH |
                    (runstate_check(RUN_STATE_INMIGRATE) ? BDRV_O_INACTIVE : 0), errp);
     if (!bs) {
         return NULL;
@@ -1256,6 +1288,7 @@ static bool nand_program_page(S5L8940IOPState *s, int ch, uint32_t ce, uint32_t 
     }
     ok = blk_pwrite(blk, idx * s->geo.stride, len, cur, 0) >= 0;
     s->io_failed |= !ok;
+    nand_dirty(s, ch, ce);
     clear_bit(idx, s->blank[ch][ce]);           /* even on failure: the page is no longer known */
     nand_map_note(s, ch, ce, idx, ok && len == s->geo.stride ? cur : NULL, true, true);
     nand_stat(s, blank ? NS_PROGRAM_BLANK : NS_PROGRAM, t0);
@@ -1288,6 +1321,7 @@ static bool nand_erase_block(S5L8940IOPState *s, int ch, uint32_t ce, uint32_t r
      */
     ok = blk_pwrite_zeroes(blk, idx * s->geo.stride, len, BDRV_REQ_MAY_UNMAP) >= 0;
     s->io_failed |= !ok;
+    nand_dirty(s, ch, ce);
     if (ok) {
         bitmap_set(s->blank[ch][ce], idx, s->geo.pages_per_block);
     }
@@ -1595,6 +1629,7 @@ static uint8_t nand_flush_run(S5L8940IOPState *s, int ch, PageRun *r)
     }
     st = blk && blk_pwrite(blk, r->idx * s->geo.stride, (int64_t)r->n * s->geo.stride, r->buf, 0) >= 0
          ? PPN_ST_DONE : PPN_ST_ERROR;
+    nand_dirty(s, ch, r->ce);
     bitmap_clear(s->blank[ch][r->ce], r->idx, r->n);
     for (k = 0; k < r->n; k++) {
         nand_map_note(s, ch, r->ce, r->idx + k, st == PPN_ST_DONE ? r->buf + (size_t)k * s->geo.stride : NULL,
@@ -2131,6 +2166,7 @@ static void s5l8940_iop_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &s5l8940_iop_ops, s, TYPE_S5L8940_IOP, S5L8940_IOP_SIZE);
     sysbus_init_mmio(SYS_BUS_DEVICE(obj), &s->iomem);
     s->irq_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, iop_irq_expire, s);
+    s->flush = qemu_bh_new(nand_flush, s);
 }
 
 static void s5l8940_iop_finalize(Object *obj)
@@ -2161,6 +2197,7 @@ static void s5l8940_iop_finalize(Object *obj)
         blk_unref(s->source[ch]);
     }
     timer_free(s->irq_timer);
+    qemu_bh_delete(s->flush);
     g_free(s->nand_dir);
     g_free(s->overlay_dir);
 }

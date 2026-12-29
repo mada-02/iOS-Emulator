@@ -7,6 +7,8 @@
  *              and cleared by that read; EVENT_B bit 0x20 is "ADC done".
  *   0x08-0x0d  STATUS_A..F: a USB host's cable (VBUS) and charging, see d1881_reset.
  *   0x0e-0x14  IRQ_MASK_A..G, 1 = masked (start writes ff 5f ff ff ...).
+ *   0x30-0x3f  the part's own GPIOs, one register each; bit 1 is an output's level. The machine wires 0xa,
+ *              the Wi-Fi chip's reset (gpio-out "gpio" 0-15).
  *   0x43       ADC control: channel in [4:0], 0x20 starts a conversion (the
  *              driver also sets 0x40/0x80 for some channels), cleared after.
  *   0x44-0x45  ADC result: [3:0] of 0x44 are the low nibble, 0x45 the high
@@ -63,6 +65,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8940D1881State, S5L8940_D1881)
 #define D1881_STATUS_A_VBUS_RE  0x40    /* VBUS as a re-attach reads it */
 #define D1881_STATUS_B      0x09
 #define D1881_STATUS_B_CHARGING 0x02
+#define D1881_GPIO          0x30        /* 16 of them */
+#define D1881_GPIO_COUNT    16
+#define D1881_GPIO_HIGH     0x02
 #define D1881_ADC_CTRL      0x43
 #define D1881_ADC_START     0x20
 #define D1881_ADC_RES_L     0x44
@@ -78,6 +83,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8940D1881State, S5L8940_D1881)
 struct S5L8940D1881State {
     I2CSlave parent_obj;
     qemu_irq irq;
+    qemu_irq gpio[D1881_GPIO_COUNT];
     uint8_t regs[256];
     uint8_t ptr;
     bool ptr_set;           /* the first byte of a write names the register */
@@ -182,6 +188,8 @@ static int d1881_send(I2CSlave *i2c, uint8_t data)
         qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
     } else if (s->ptr == D1881_ADC_CTRL && (data & D1881_ADC_START)) {
         d1881_adc_start(s, data);
+    } else if (s->ptr >= D1881_GPIO && s->ptr < D1881_GPIO + D1881_GPIO_COUNT) {
+        qemu_set_irq(s->gpio[s->ptr - D1881_GPIO], !!(data & D1881_GPIO_HIGH));
     } else if (s->ptr >= D1881_IRQ_MASK_A && s->ptr < D1881_IRQ_MASK_A + D1881_EVENT_COUNT) {
         d1881_update_irq(s);
     }
@@ -233,6 +241,9 @@ static void d1881_reset(DeviceState *dev)
     s->ptr_set = false;
     s->rtc_latch = 0;
     qemu_irq_lower(s->irq);
+    for (int i = 0; i < D1881_GPIO_COUNT; i++) {
+        qemu_irq_lower(s->gpio[i]);
+    }
     qatomic_set(&d1881_shutdown_confirmed, 0);   /* powered on again */
 }
 
@@ -251,6 +262,7 @@ static void d1881_init(Object *obj)
     S5L8940D1881State *s = S5L8940_D1881(obj);
 
     qdev_init_gpio_out(DEVICE(obj), &s->irq, 1);
+    qdev_init_gpio_out_named(DEVICE(obj), s->gpio, "gpio", D1881_GPIO_COUNT);
     qdev_init_gpio_in_named(DEVICE(obj), d1881_button, "button", 2);
     s->vbat_mv = 4037;
     object_property_add_uint32_ptr(obj, "vbat-mv", &s->vbat_mv, OBJ_PROP_FLAG_READWRITE);

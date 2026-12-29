@@ -1585,6 +1585,11 @@ NSString *const kEAGLContextPropertyClientRetainRelease = @"EAGLContextPropertyC
 NSString *const kEAGLColorFormatSRGBA8 = @"EAGLColorFormatSRGBA8";
 NSString *const kEAGLContextPropertySharedWithCompute = @"EAGLContextPropertySharedWithCompute";
 NSString *const kEAGLContextPropertyVisibleInDebugTools = @"EAGLContextPropertyVisibleInDebugTools";
+/* 9.x: the wide-gamut formats, which only the A9X's display asks for */
+NSString *const kEAGLColorFormatSRGB_XR10 = @"EAGLColorFormatSRGB_XR10";
+NSString *const kEAGLColorFormatSRGB_XR10_A8_2P = @"EAGLColorFormatSRGB_XR10_A8_2P";
+NSString *const kEAGLColorFormatSRGBA_XR10_64BPP = @"EAGLColorFormatSRGBA_XR10_64BPP";
+NSString *const kEAGLColorFormatRGBA_XR10_64BPP = @"EAGLColorFormatRGBA_XR10_64BPP";
 
 /* ------------------------------------------------------------ empty run loops --- */
 

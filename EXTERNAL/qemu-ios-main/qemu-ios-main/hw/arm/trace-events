@@ -200,3 +200,9 @@ gles_context_log(const char *msg) "%s"
 gles_surface_log(const char *msg) "%s"
 gles_obj_log(const char *msg) "%s"
 gles_call_log(const char *msg) "%s"
+
+# bcm43xx_usb.c
+bcm43xx_usb_link(bool powered, bool host_ready, bool running) "powered %d host_ready %d running %d"
+bcm43xx_usb_control(int request, int value, int index, int length) "request 0x%04x value 0x%04x index 0x%04x length %d"
+bcm43xx_usb_register(uint32_t addr, uint32_t value) "0x%08x is 0x%08x"
+bcm43xx_usb_download(uint32_t received, uint32_t total) "%u of %u bytes"

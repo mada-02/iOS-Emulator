@@ -35,10 +35,11 @@
  * source that hold data (a source's block n goes to its partition's block n); then the seed's symbolic links
  * (make_links).
  *
- * Built by build.py beside this file (the MSYS2 clang, a bare-metal armv7 ELF object, lld, then a static
- * Mach-O wrapper): no libc, Darwin's syscalls through svc 0x80 (number in r12, result in r0, carry set on
- * an error). No .data or .bss: the program is one read-only, executable segment, so every state lives on
- * the stack.
+ * Built by build.py beside this file (the MSYS2 clang, a bare-metal armv7 ELF object, lld, then a Mach-O
+ * wrapper, signed ad hoc with the entitlement iOS 8 on asks for before it opens a disk): no libc, Darwin's
+ * syscalls through svc 0x80 (number in r12, result in r0, carry set on an error). It names dyld only because
+ * iOS 8 on refuses a static executable. No .data or .bss: the program is one read-only, executable segment,
+ * so every state lives on the stack.
  */
 #include <stdint.h>
 

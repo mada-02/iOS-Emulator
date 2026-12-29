@@ -32,7 +32,13 @@
  *
  * The kext loops on IACK until it reads type 0 and never unmasks a vector
  * after handling it, so acknowledging does not mask here: a level line
- * that stays up is reported again. The kext panics on event type 6
+ * that stays up is reported again. An IPI does get masked as IACK reports it,
+ * until the kext unmasks it (IPI_MASK_CLR, its enableVectorHard): one that
+ * arrives while its vector is disabled is only noted as pending, neither
+ * cleared nor masked, and the loop goes on. Reported again there, it held the
+ * core in that loop for good on 8.x and 9.x, which raise an IPI to themselves
+ * at every timer tick ("WDT timeout: CPU 1 failed to respond").
+ * The kext panics on event type 6
  * ("kAICIackVecTypeTimer"): the per-CPU timer reaches the kernel's rtclock
  * as FIQ, not through IACK. The 10B329 kernel's rtclock writes TMR_CNT
  * 0x7fffffff, TMR_CFG 1 and TMR_INT_STAT 1 at init, then TMR_CNT alone for
@@ -50,8 +56,10 @@
  * clock for good. On the hardware it evidently is not delivered until
  * AppleInterruptController::start writes GLB_CFG |= 0x70, after the
  * callback is in place: the FIQ output is gated on GLB_CFG_FIQ_EN here, an
- * expired timer staying pending until then. -trace s5l8940_aic* logs every
- * access.
+ * expired timer staying pending until then. 7.x's and 8.x's driver never
+ * writes GLB_CFG: its start ends by unmasking the IPIs (IPI_MASK_CLR), which
+ * opens the gate too (fiq_ready). Without that no timer ever fired there, and
+ * the first sleep hung the boot. -trace s5l8940_aic* logs every access.
  */
 #include "qemu/osdep.h"
 #include "qemu/log.h"
@@ -143,6 +151,7 @@ struct S5L8940AICState {
     int64_t tick_base_ns;
 
     uint32_t glb_cfg;
+    bool fiq_ready;             /* the kext has unmasked an IPI: its start is over (7.x on) */
     uint32_t hw_state[AIC_WORDS];
     uint32_t sw_state[AIC_WORDS];
     uint32_t mask[AIC_WORDS];
@@ -230,7 +239,8 @@ static void aic_update(S5L8940AICState *s)
         S5L8940AICCpu *cpu = &s->cpu[c];
 
         qemu_set_irq(cpu->irq, aic_pending_vector(s, c) >= 0 || aic_pending_ipi(cpu));
-        qemu_set_irq(cpu->fiq, (cpu->tmr_int_stat & TMR_INT_FIRED) && (s->glb_cfg & GLB_CFG_FIQ_EN));
+        qemu_set_irq(cpu->fiq, (cpu->tmr_int_stat & TMR_INT_FIRED) &&
+                               ((s->glb_cfg & GLB_CFG_FIQ_EN) || s->fiq_ready));
     }
 }
 
@@ -252,13 +262,13 @@ static uint32_t aic_iack(S5L8940AICState *s, unsigned c)
         aic_update(s);
     }
     ipi = aic_pending_ipi(cpu);
-    if (ipi & IPI_OTHER) {
-        return (IACK_TYPE_IPI << IACK_TYPE_SHIFT) | IACK_IPI_OTHER;
+    if (!ipi) {
+        return IACK_TYPE_NONE;
     }
-    if (ipi & IPI_SELF) {
-        return (IACK_TYPE_IPI << IACK_TYPE_SHIFT) | IACK_IPI_SELF;
-    }
-    return IACK_TYPE_NONE;
+    ipi = ipi & IPI_OTHER ? IPI_OTHER : IPI_SELF;
+    cpu->ipi_mask |= ipi;
+    aic_update(s);
+    return (IACK_TYPE_IPI << IACK_TYPE_SHIFT) | (ipi == IPI_OTHER ? IACK_IPI_OTHER : IACK_IPI_SELF);
 }
 
 static uint32_t tmr_remaining(S5L8940AICCpu *cpu)
@@ -360,6 +370,7 @@ static void aic_bank_write(S5L8940AICState *s, unsigned c, hwaddr off, uint32_t 
         return;
     case BANK_IPI_MASK_CLR:
         cpu->ipi_mask &= ~val;
+        s->fiq_ready = true;
         return;
     }
     qemu_log_mask(LOG_UNIMP, "%s: cpu%u bank write 0x%02x <- 0x%08x\n",
@@ -563,6 +574,7 @@ static void s5l8940_aic_reset(DeviceState *dev)
     S5L8940AICState *s = S5L8940_AIC(dev);
 
     s->glb_cfg = 0;
+    s->fiq_ready = false;
     memset(s->sw_state, 0, sizeof(s->sw_state));
     memset(s->mask, 0xff, sizeof(s->mask));          /* everything masked */
     memset(s->target, 0, sizeof(s->target));
@@ -650,11 +662,12 @@ static const VMStateDescription vmstate_s5l8940_aic_cpu = {
 
 static const VMStateDescription vmstate_s5l8940_aic = {
     .name = TYPE_S5L8940_AIC,
-    .version_id = 1,
-    .minimum_version_id = 1,
+    .version_id = 2,
+    .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_INT64(tick_base_ns, S5L8940AICState),
         VMSTATE_UINT32(glb_cfg, S5L8940AICState),
+        VMSTATE_BOOL(fiq_ready, S5L8940AICState),
         VMSTATE_UINT32_ARRAY(hw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(sw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(mask, S5L8940AICState, AIC_WORDS),

@@ -19,15 +19,15 @@
  * Ported from iPhonEmu (https://github.com/kazin1898/iPhonEmu, GPL-2.0-or-later), where this machine
  * reached the home screen of iOS 6.1.3. This engine's version adds what the portable API needs: the
  * guest agent and pasteboard on the QEMU_CALL trap, n94_press_button, the D1881's shutdown latch, and
- * a NAND overlay (s5l8940_iop's nand-overlay), so a prepared device stays read-only. The console shows
- * the panel as it scans out (the app turns the picture itself), and save states are refused (the A5
- * models have no migration state yet).
+ * a NAND overlay (s5l8940_iop's nand-overlay), so a prepared device stays read-only, and save states.
+ * The console shows the panel as it scans out (the app turns the picture itself).
  */
 
 #include "qemu/osdep.h"
 #include "hw/arm/machines-qom.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
+#include "net/util.h"
 #include "system/address-spaces.h"
 #include "hw/core/boards.h"
 #include "hw/core/irq.h"
@@ -45,6 +45,8 @@
 #include "hw/arm/ipod_touch_usb_phys.h"
 #include "hw/arm/ipod_touch_mipi_dsi.h"
 #include "hw/arm/ipod_touch_spi.h"
+#include "hw/arm/bcm43xx_usb.h"
+#include "hw/arm/ipod_touch_sdio.h"
 #include "hw/usb/hcd-ehci.h"
 #include "hw/usb/hcd-ohci.h"
 #include "system/reset.h"
@@ -59,12 +61,13 @@
 #include "hw/arm/ipod-agent.h"
 #include "hw/arm/ipod_touch_buttons.h"
 #include "qemu/guest-random.h"
-#include "migration/blocker.h"
+#include "migration/vmstate.h"
 #include "ui/console.h"
 #include "ui/input.h"
 #include "qapi/visitor.h"
 #include "chardev/char.h"
 #include "trace.h"
+#include "windows-memory.c.inc"
 
 #define TYPE_N94_MACHINE MACHINE_TYPE_NAME("iPhone-4S")
 #define N94_MAX_CPUS 2                   /* the A5's two Cortex-A9s (DT cpus/cpu0, cpu1) */
@@ -98,11 +101,12 @@ struct N94MachineState {
     char *kboot_path;
     char *nand_path;                     /* nand=: the PPN page store directory (tools/ios-prep nand) */
     char *nand_overlay;                  /* nand-overlay=: where the guest's writes go (nand= stays read-only) */
+    uint8_t wifi_mac[6];                 /* the BCM4330's OTP address (wifi-mac=) */
     char *usb_tcp_addr;                  /* usb-tcp-addr=: the host bridge (tools/dev/usbmux_bridge.py) */
     GuestPackage pkg;                    /* the GL front end's hello, guest packages (hw/arm/guest-package.c) */
     GuestPasteboard pb;                  /* hw/arm/guest-pasteboard.c */
     IPodAgent *agent;                    /* hw/arm/ipod-agent.c: it_agent, as on the A4 boards */
-    Error *migration_blocker;            /* the A5 models have no migration state yet */
+
 };
 
 static void n94_battery_update(N94MachineState *s);
@@ -114,6 +118,25 @@ static void n94_battery_update(N94MachineState *s);
 static qemu_irq n94_irq(N94MachineState *s, int irq)
 {
     return qdev_get_gpio_in(s->aic, irq);
+}
+
+/*
+ * chosen/random-seed in the bundle's device tree: 64 bytes iBoot fills anew on every boot. xnu-2784 (8.x)
+ * on panics on zeros ("EntropyData needed 64 bytes, but got 0"). A property is its name in 32 bytes, its
+ * length and its value.
+ */
+static void n94_fill_random_seed(char *image, uint32_t len)
+{
+    static const char name[32] = "random-seed";
+    const uint32_t size = 64;
+
+    for (char *p = image; (p = (char *)memmem(p, image + len - p, name, sizeof(name))) != NULL; p += sizeof(name)) {
+        if (p + sizeof(name) + 4 + size <= image + len &&
+            (ldl_le_p(p + sizeof(name)) & 0x7fffffff) == size) {
+            qemu_guest_getrandom_nofail(p + sizeof(name) + 4, size);
+            return;
+        }
+    }
 }
 
 /*
@@ -163,6 +186,7 @@ static void n94_cpu_reset(void *opaque)
                      load_pa, image_len);
         exit(1);
     }
+    n94_fill_random_seed(data, image_len);
     if (address_space_write(&address_space_memory, load_pa,
                             MEMTXATTRS_UNSPECIFIED, data, image_len) != MEMTX_OK) {
         error_report("n94: cannot stage kboot bundle at 0x%x", load_pa);
@@ -458,13 +482,25 @@ static void n94_sac_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
  *   0x1020 <- 1 and 0x1120 <- 0x80000100 at start.
  * - arm-io's own reg (0x3FB00000 and 0x3FC00000, 0x1000 each; AppleS5L8940XIO): the two fabrics'
  *   bus timeout (+0x04 <- the DT's bus-timeout 0x7fffff, then 0x01000000) and PIO error reporting
- *   (+0x18 <- 1, +0x1c <- 3); no error is ever latched.
+ *   (+0x18 <- 1, +0x1c <- 3); no error is ever latched. iOS 5 keeps the top byte of +0x04 as it is,
+ *   reading it alone (9B206: ldrb at +7), so the blocks take byte and halfword accesses too.
  */
 typedef struct N94RegFile {
     MemoryRegion mr;
     uint32_t done_mask[6];               /* {offset, bits that read 0} pairs, offset 0 ends */
-    uint32_t regs[];
+    uint32_t nregs;
+    uint32_t *regs;
 } N94RegFile;
+
+static const VMStateDescription vmstate_n94_regfile = {
+    .name = "n94.regfile",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_VARRAY_UINT32(regs, N94RegFile, nregs, 0, vmstate_info_uint32, uint32_t),
+        VMSTATE_END_OF_LIST()
+    }
+};
 
 static uint64_t n94_regfile_read(void *opaque, hwaddr addr, unsigned size)
 {
@@ -472,25 +508,26 @@ static uint64_t n94_regfile_read(void *opaque, hwaddr addr, unsigned size)
     uint32_t val = r->regs[addr >> 2];
 
     for (unsigned i = 0; i + 1 < ARRAY_SIZE(r->done_mask) && r->done_mask[i]; i += 2) {
-        if (addr == r->done_mask[i]) {
+        if ((addr & ~3) == r->done_mask[i]) {
             val &= ~r->done_mask[i + 1];
         }
     }
-    return val;
+    return extract32(val, (addr & 3) * 8, size * 8);
 }
 
 static void n94_regfile_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     N94RegFile *r = opaque;
+    uint32_t *reg = &r->regs[addr >> 2];
 
-    r->regs[addr >> 2] = val;
+    *reg = deposit32(*reg, (addr & 3) * 8, size * 8, val);
 }
 
 static const MemoryRegionOps n94_regfile_ops = {
     .read = n94_regfile_read,
     .write = n94_regfile_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
-    .valid.min_access_size = 4,
+    .valid.min_access_size = 1,
     .valid.max_access_size = 4,
 };
 
@@ -532,12 +569,16 @@ static const MemoryRegionOps n94_dwi_ops = {
 static N94RegFile *n94_regfile(N94MachineState *s, const char *name, hwaddr base, uint32_t size,
                                const uint32_t *done, unsigned ndone)
 {
-    N94RegFile *r = g_malloc0(sizeof(*r) + size);
+    N94RegFile *r = g_new0(N94RegFile, 1);
+
+    r->nregs = size / 4;
+    r->regs = g_new0(uint32_t, r->nregs);
 
     memcpy(r->done_mask, done, MIN(ndone, ARRAY_SIZE(r->done_mask)) * sizeof(uint32_t));
     memory_region_init_io(&r->mr, OBJECT(s), strcmp(name, "n94.dwi") ? &n94_regfile_ops : &n94_dwi_ops, r,
                           name, size);
     memory_region_add_subregion(get_system_memory(), base, &r->mr);
+    vmstate_register_any(NULL, &vmstate_n94_regfile, r);
     return r;
 }
 
@@ -651,6 +692,60 @@ static void n94_core_enable(void *opaque, int n, int level)
     }
 }
 
+/* What the board itself holds; its devices and register files describe their own. */
+static int n94_post_load(void *opaque, int version_id)
+{
+    N94MachineState *s = opaque;
+
+    if (s->display && s->backlight_level) {
+        s5l8930_display_set_backlight(s->display, (s->backlight_level * 255 + 0x3ff) / 0x7ff);
+    }
+    return 0;
+}
+
+static const VMStateDescription vmstate_n94 = {
+    .name = "n94",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = n94_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_UINT32_ARRAY(sac_regs, N94MachineState, 0x40),
+        VMSTATE_UINT32(backlight_level, N94MachineState),
+        VMSTATE_BOOL(ring_silent, N94MachineState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+/*
+ * Wi-Fi: a BCM4330 B2 on the EHCI's port 3 (hw/arm/bcm43xx_usb.c), its firmware half the SDIO dongle's. The
+ * module's strings (chip, then board) pick AppleBCMWLAN's "N94 UNO3 - 4330b2 - Murata". Frames go to -netdev ...,id=wifi0; without
+ * one the chip is there with no network behind it.
+ */
+static void n94_add_wifi(N94MachineState *s, DeviceState *ehci)
+{
+    BCMSDIOChip chip = {
+        .manfid = 0x02d0, .prodid = 0x4330,
+        .vers1 = { "s=B2", "P=N94 V=m" },
+        .no_common_funce = true,
+        .fw_version = "wl0: Oct  5 2012 17:36:03 version 5.90.100.5",
+    };
+    IPodTouchSDIOState *dongle = IPOD_TOUCH_SDIO(qdev_new(TYPE_IPOD_TOUCH_SDIO));
+    DeviceState *wifi = qdev_new(TYPE_BCM43XX_USB);
+
+    memcpy(chip.mac, s->wifi_mac, sizeof(chip.mac));
+    ipod_touch_sdio_set_chip(dongle, &chip);
+    sysbus_realize_and_unref(SYS_BUS_DEVICE(dongle), &error_fatal);
+    ipod_touch_sdio_setup_net(dongle);
+
+    object_property_set_link(OBJECT(wifi), "dongle", OBJECT(dongle), &error_abort);
+    qdev_prop_set_string(wifi, "port", "3");
+    qdev_realize_and_unref(wifi, BUS(&SYS_BUS_EHCI(ehci)->ehci.bus), &error_fatal);
+    /* DT usb-ehci/wlan: device_reset (the PMU's GPIO 0xa), host_ready 0x507, device_ready 0x307 */
+    qdev_connect_gpio_out_named(DEVICE(s->pmu), "gpio", 0xa, qdev_get_gpio_in_named(wifi, "reset", 0));
+    qdev_connect_gpio_out(s->gpio, S5L8930_GPIO_PIN(0x507), qdev_get_gpio_in_named(wifi, "host-ready", 0));
+    qdev_connect_gpio_out_named(wifi, "device-ready", 0, qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(0x307)));
+}
+
 static void n94_init(MachineState *machine)
 {
     N94MachineState *s = N94_MACHINE(machine);
@@ -757,8 +852,7 @@ static void n94_init(MachineState *machine)
     sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_GPIO));
     /*
      * The HSIC radios' DEVICE_READY inputs (DT usb-ehci/hsic-baseband function-device_ready 0x201,
-     * usb-ehci/wlan 0x307): no BCM4330 and no baseband are there to raise them, so they rest low, as on
-     * a board without the parts.
+     * usb-ehci/wlan 0x307) rest low: there's no baseband, and the Wi-Fi chip raises its own once it's up.
      */
     s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x201), false);
     s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x307), false);
@@ -933,6 +1027,7 @@ static void n94_init(MachineState *machine)
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_USB_EHCI_BASE);
         sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_USB_EHCI));
+        n94_add_wifi(s, dev);
 
         for (i = 0; i < 2; i++) {
             dev = qdev_new(TYPE_SYSBUS_OHCI);
@@ -1085,8 +1180,7 @@ static void n94_init(MachineState *machine)
     exynos4210_uart_create(S5L8940_UART_BASE(5), 16, 5, s->gauge, n94_irq(s, S5L8940_IRQ_UART(5)), true);
 
     qemu_register_reset(n94_cpu_reset, s);
-    error_setg(&s->migration_blocker, "the iPhone 4S's A5 models have no save state yet");
-    migrate_add_blocker(&s->migration_blocker, &error_fatal);
+    vmstate_register_any(NULL, &vmstate_n94, s);
 }
 
 static char *n94_get_kboot(Object *obj, Error **errp)
@@ -1197,6 +1291,9 @@ static void n94_set_ring_switch(Object *obj, bool value, Error **errp)
 
 static void n94_instance_init(Object *obj)
 {
+    static const uint8_t wifi_mac[6] = { 0x02, 0x00, 0x00, 0x94, 0x00, 0x01 };   /* locally administered */
+
+    memcpy(N94_MACHINE(obj)->wifi_mac, wifi_mac, sizeof(wifi_mac));
     N94_MACHINE(obj)->battery_level = 80;
     guest_pb_init(&N94_MACHINE(obj)->pb, obj, "n94");
     guest_pkg_init(&N94_MACHINE(obj)->pkg, obj);
@@ -1207,6 +1304,24 @@ static void n94_instance_init(Object *obj)
 static char *n94_get_usb_tcp_addr(Object *obj, Error **errp)
 {
     return g_strdup(N94_MACHINE(obj)->usb_tcp_addr);
+}
+
+static char *n94_get_wifi_mac(Object *obj, Error **errp)
+{
+    const uint8_t *m = N94_MACHINE(obj)->wifi_mac;
+
+    return g_strdup_printf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
+}
+
+static void n94_set_wifi_mac(Object *obj, const char *value, Error **errp)
+{
+    MACAddr mac;
+
+    if (net_parse_macaddr(mac.a, value) < 0) {
+        error_setg(errp, "wifi-mac must be a MAC address");
+        return;
+    }
+    memcpy(N94_MACHINE(obj)->wifi_mac, mac.a, sizeof(mac.a));
 }
 
 static void n94_set_usb_tcp_addr(Object *obj, const char *value, Error **errp)
@@ -1256,6 +1371,8 @@ static void n94_class_init(ObjectClass *klass, const void *data)
     object_class_property_set_description(klass, "ring-switch",
         "the ring/silent side switch at silent (default off: ring); settable at run time, Cmd+M flips it");
     object_class_property_add_str(klass, "nand", n94_get_nand, n94_set_nand);
+    object_class_property_add_str(klass, "wifi-mac", n94_get_wifi_mac, n94_set_wifi_mac);
+    object_class_property_set_description(klass, "wifi-mac", "the Wi-Fi chip's MAC address");
     object_class_property_add_str(klass, "usb-tcp-addr", n94_get_usb_tcp_addr, n94_set_usb_tcp_addr);
     object_class_property_set_description(klass, "usb-tcp-addr",
         "the host's usbmux bridge, host:port (tools/dev/usbmux_bridge.py; default port 1235); unset = "

@@ -8,6 +8,7 @@
 #include "hw/core/hw-error.h"
 #include "hw/core/irq.h"
 #include "net/net.h"
+#include "migration/vmstate.h"
 
 #define TYPE_IPOD_TOUCH_SDIO                "ipodtouch.sdio"
 OBJECT_DECLARE_SIMPLE_TYPE(IPodTouchSDIOState, IPOD_TOUCH_SDIO)
@@ -387,6 +388,9 @@ typedef struct IPodTouchSDIOState
      * function 1 and the card interrupt are its. */
     struct Mrvl8686State *mrvl;
     bool card_irq_level;
+    /* The dongle is on USB instead (hw/arm/bcm43xx_usb.c): what goes to the host goes to this. */
+    void (*usb_send)(void *usb, uint8_t channel, const uint8_t *data, uint32_t len);
+    void *usb;
     bool ap_waking;        /* the next reset is the AP's power-on from hibernate */
 
     uint8_t sdiod_regs[SDIOD_CORE_SIZE];
@@ -422,6 +426,17 @@ uint32_t ipod_touch_sdio_command(IPodTouchSDIOState *s, uint32_t cmd,
 uint32_t ipod_touch_sdio_command_buf(IPodTouchSDIOState *s, uint32_t cmd,
                                      uint32_t arg, uint32_t blklen,
                                      uint32_t numblk, uint8_t *buf);
+
+/*
+ * The dongle's firmware for a chip on USB (hw/arm/bcm43xx_usb.c): start it, then hand it the host's CDC commands
+ * and BDC data frames. Its answers, events and received frames come back through usb_send.
+ */
+void ipod_touch_sdio_usb_start(IPodTouchSDIOState *s);
+void ipod_touch_sdio_usb_control(IPodTouchSDIOState *s, const uint8_t *cdc, uint32_t len);
+void ipod_touch_sdio_usb_data(IPodTouchSDIOState *s, const uint8_t *frame, uint32_t len);
+
+/* A GQueue of SDPCMFrame in a saved state. */
+extern const VMStateInfo vmstate_sdio_frames;
 
 /* The card's interrupt line: the dongle has something for the host. */
 bool ipod_touch_sdio_card_irq(IPodTouchSDIOState *s);

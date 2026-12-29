@@ -2122,7 +2122,8 @@ static void ehci_advance_state(EHCIState *ehci, int async)
 
         if (again < 0 || itd_count > 16) {
             /* TODO: notify guest (raise HSE irq?) */
-            fprintf(stderr, "processing error - resetting ehci HC\n");
+            fprintf(stderr, "processing error (%s schedule, state %d, %d iTDs) - resetting ehci HC\n",
+                    async ? "async" : "periodic", ehci_get_state(ehci, async), itd_count);
             ehci_reset(ehci);
             again = 0;
         }

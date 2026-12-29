@@ -3,7 +3,8 @@
 
 Usage: build.py OUT_DIR    (with clang and ld.lld on the PATH: MSYS2 UCRT64's mingw-w64-ucrt-x86_64-clang and -lld)
 
-  it_install  a static Mach-O (no dyld, no libc), the install boot's restored_external
+  it_install  the install boot's restored_external. It uses no library, but names dyld all the same: iOS 8 on
+              kills a static executable as it starts
   it_keybag   a dyld-linked Mach-O whose three dl* slots dyld binds from libSystem; it loads MobileKeyBag
               and IOKit from the restore ramdisk itself
 
@@ -20,6 +21,8 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+from adhoc import signature  # noqa: E402
 PAGEZERO = 0x4000
 HEADER_ROOM = 0x1000        # the Mach-O header's page before the code
 TEXT_VM = PAGEZERO
@@ -27,6 +30,9 @@ CODE_VM = TEXT_VM + HEADER_ROOM
 KEYBAG_IMPORTS = {"it_dlopen": "_dlopen", "it_dlsym": "_dlsym", "it_dlerror": "_dlerror"}
 LIBSYSTEM = "/usr/lib/libSystem.B.dylib"
 DYLD = "/usr/lib/dyld"
+# What iOS 8's and 9's restored_update holds and the helpers need: raw access to the disks, and the keystore.
+GRANTS = ["com.apple.keystore.device", "com.apple.keystore.fdr-access", "com.apple.keystore.obliterate-d-key",
+          "com.apple.private.security.disk-device-access"]
 
 CFLAGS = ["--target=armv7-none-eabi", "-marm", "-mcpu=cortex-a9", "-mfloat-abi=soft", "-O2",
           "-ffreestanding", "-fno-builtin", "-nostdlib", "-fno-stack-protector", "-fno-pic",
@@ -107,7 +113,7 @@ CPU_SUBTYPE_ARM_V7 = 9
 MH_EXECUTE = 2
 MH_NOUNDEFS, MH_DYLDLINK, MH_TWOLEVEL = 1, 4, 0x80
 LC_SEGMENT, LC_SYMTAB, LC_UNIXTHREAD, LC_DYSYMTAB = 1, 2, 5, 0xb
-LC_LOAD_DYLIB, LC_LOAD_DYLINKER, LC_DYLD_INFO_ONLY = 0xc, 0xe, 0x80000022
+LC_LOAD_DYLIB, LC_LOAD_DYLINKER, LC_CODE_SIGNATURE, LC_DYLD_INFO_ONLY = 0xc, 0xe, 0x1d, 0x80000022
 VM_PROT_READ, VM_PROT_WRITE, VM_PROT_EXECUTE = 1, 2, 4
 ARM_THREAD_STATE = 1
 BIND_OPCODE_DONE = 0x00
@@ -153,18 +159,15 @@ def thread_cmd(entry):
         struct.pack("<%dI" % len(regs), *regs)
 
 
-def static_macho(code, entry):
-    """A static armv7 Mach-O executable mapping `code` at CODE_VM (its header on the page before)."""
-    text_size = page_round(HEADER_ROOM + len(code))
-    cmds = segment_cmd("__PAGEZERO", 0, PAGEZERO, 0, 0, 0, 0)
-    cmds += segment_cmd("__TEXT", TEXT_VM, text_size, 0, text_size, VM_PROT_READ | VM_PROT_EXECUTE,
-                        VM_PROT_READ | VM_PROT_EXECUTE)
-    cmds += thread_cmd(entry)
-    header = struct.pack("<7I", MH_MAGIC, CPU_TYPE_ARM, CPU_SUBTYPE_ARM_V7, MH_EXECUTE, 3, len(cmds), MH_NOUNDEFS)
-    return ((header + cmds).ljust(HEADER_ROOM, b"\0") + code).ljust(text_size, b"\0")
+def signed(image, sizes_at, identifier):
+    """`image`, whose LC_CODE_SIGNATURE's offset and size (at `sizes_at`) are blank, with its ad hoc signature. iOS 8 on
+    kills unsigned code at its first page, whatever the boot-args say."""
+    image = bytearray(image.ljust((len(image) + 15) & ~15, b"\0"))
+    struct.pack_into("<II", image, sizes_at, len(image), len(signature(bytes(image), identifier, GRANTS)))
+    return bytes(image) + signature(bytes(image), identifier, GRANTS)
 
 
-def dyld_macho(code, entry, data, data_vm, data_memsz, binds):
+def dyld_macho(code, entry, data, data_vm, data_memsz, binds, identifier):
     """A dyld-linked armv7 Mach-O executable: `code` at CODE_VM, the writable `data` (memsz bytes) at data_vm,
     and `binds` = [(slot address, symbol)] bound by dyld from libSystem through LC_DYLD_INFO bind opcodes. Not
     PIE: the segments are mapped at their link addresses, so the bare-metal code's absolute addresses hold."""
@@ -183,14 +186,16 @@ def dyld_macho(code, entry, data, data_vm, data_memsz, binds):
     ops.append(BIND_OPCODE_DONE)
     ops = bytes(ops).ljust((len(ops) + 7) & ~7, b"\0")
     strtab = b"\0\0\0\0"                              # an empty symbol table: dyld binds by LC_DYLD_INFO
-    linkedit = ops + strtab
+    linkedit = (ops + strtab).ljust((len(ops + strtab) + 15) & ~15, b"\0")
     linkedit_off = text_size + data_size
     cmds = segment_cmd("__PAGEZERO", 0, PAGEZERO, 0, 0, 0, 0)
     cmds += segment_cmd("__TEXT", TEXT_VM, text_size, 0, text_size, VM_PROT_READ | VM_PROT_EXECUTE,
                         VM_PROT_READ | VM_PROT_EXECUTE)
     cmds += segment_cmd("__DATA", data_vm, data_size, text_size, data_size, VM_PROT_READ | VM_PROT_WRITE,
                         VM_PROT_READ | VM_PROT_WRITE)
-    cmds += segment_cmd("__LINKEDIT", linkedit_vm, page_round(len(linkedit)), linkedit_off, len(linkedit),
+    # __LINKEDIT covers the signature too, which starts right after `linkedit`
+    linkedit_size = len(linkedit) + len(signature(bytes(linkedit_off + len(linkedit)), identifier, GRANTS))
+    cmds += segment_cmd("__LINKEDIT", linkedit_vm, page_round(linkedit_size), linkedit_off, linkedit_size,
                         VM_PROT_READ, VM_PROT_READ)
     cmds += struct.pack("<12I", LC_DYLD_INFO_ONLY, 48, 0, 0, linkedit_off, len(ops), 0, 0, 0, 0, 0, 0)
     cmds += struct.pack("<6I", LC_SYMTAB, 24, linkedit_off + len(ops), 0, linkedit_off + len(ops), len(strtab))
@@ -198,13 +203,14 @@ def dyld_macho(code, entry, data, data_vm, data_memsz, binds):
     cmds += string_cmd(LC_LOAD_DYLINKER, struct.pack("<I", 12), DYLD)
     cmds += string_cmd(LC_LOAD_DYLIB, struct.pack("<IIII", 24, 2, 0x10000, 0x10000), LIBSYSTEM)
     cmds += thread_cmd(entry)
-    header = struct.pack("<7I", MH_MAGIC, CPU_TYPE_ARM, CPU_SUBTYPE_ARM_V7, MH_EXECUTE, 10, len(cmds),
+    cmds += struct.pack("<4I", LC_CODE_SIGNATURE, 16, 0, 0)
+    header = struct.pack("<7I", MH_MAGIC, CPU_TYPE_ARM, CPU_SUBTYPE_ARM_V7, MH_EXECUTE, 11, len(cmds),
                          MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL)
     blob = header + cmds
     if len(blob) > HEADER_ROOM:
         raise ValueError("Mach-O header too large")
-    return ((blob.ljust(HEADER_ROOM, b"\0") + code).ljust(text_size, b"\0") + data.ljust(data_size, b"\0")
-            + linkedit)
+    image = (blob.ljust(HEADER_ROOM, b"\0") + code).ljust(text_size, b"\0") + data.ljust(data_size, b"\0") + linkedit
+    return signed(image, len(blob) - 8, identifier)
 
 
 # ---- the build ----------------------------------------------------------------------------------------
@@ -239,7 +245,7 @@ def build_install(out_dir):
     for v, _, data, _ in segs:
         image[v - CODE_VM:v - CODE_VM + len(data)] = data
     with open(os.path.join(out_dir, "it_install"), "wb") as f:
-        f.write(static_macho(bytes(image), entry))
+        f.write(dyld_macho(bytes(image), entry, b"", page_round(hi), 0, [], "it_install"))
     os.remove(elf)
 
 
@@ -253,7 +259,7 @@ def build_keybag(out_dir):
     syms = elf_symbols(e)
     binds = [(syms[slot], sym) for slot, sym in KEYBAG_IMPORTS.items()]
     with open(os.path.join(out_dir, "it_keybag"), "wb") as f:
-        f.write(dyld_macho(text[0][2], entry, data[0][2], data[0][0], data[0][3], binds))
+        f.write(dyld_macho(text[0][2], entry, data[0][2], data[0][0], data[0][3], binds, "it_keybag"))
     os.remove(elf)
 
 

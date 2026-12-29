@@ -40,7 +40,7 @@ void (*gles_present_wait_hook)(void);
  * So inside a single GL call each access is first probed page by page through
  * the caller's MMU, at the caller's privilege. A page that would fault fails
  * the access and every later one in the call; when the call returns,
- * gles_guest_fault_in raises that fault as a data abort on the trapping mcr.
+ * qc_handle_gles raises that fault as a data abort on the trapping mcr.
  * The kernel pages it in (or signals the app, as a bad pointer does on the
  * device) and returns to the mcr, which reissues the call. A call is only
  * armed when it is restartable: batches carry no guest pointers (glishim
@@ -51,9 +51,23 @@ void (*gles_present_wait_hook)(void);
 static struct {
     bool armed, pending;
     MMUAccessType type;
-    vaddr va, last_va;
-    unsigned repeats, slot;
+    vaddr va;
+    unsigned slot;
 } gf;
+
+/* The page a CPU's last call faulted on, and how many of its calls in a row did. */
+#define GLES_MAX_CPUS 2
+static struct {
+    vaddr va;
+    unsigned repeats;
+} gf_last[GLES_MAX_CPUS];
+
+/*
+ * One guest GL call at a time. Everything behind qc_handle_gles (gf above, the batch buffer, the queue to the GL
+ * thread, gles-host-queue.c.inc) was written for one vCPU, and the A5 has two: without this, two threads drawing
+ * at once could each miss the GL thread's "done" and wait for it for good.
+ */
+static GMutex gles_call_lock;
 
 /*
  * Set on the GL worker thread while it runs a call the vCPU queued and moved on from
@@ -138,18 +152,21 @@ int gles_guest_rw(CPUState *cpu, vaddr va, void *buf, size_t len, bool write)
     return cpu_memory_rw_debug(cpu, va, buf, len, write);
 }
 
-static void gles_guest_fault_in(CPUState *cpu)
+/* After a call: whether it stopped at a page the guest has to fault in (gf.va, gf.type), so that it's reissued. */
+static bool gles_guest_fault_take(CPUState *cpu)
 {
+    typeof(&gf_last[0]) last = &gf_last[cpu->cpu_index % GLES_MAX_CPUS];
+
     gf.armed = false;
     if (!gf.pending) {
-        gf.repeats = 0;
-        return;
+        last->repeats = 0;
+        return false;
     }
     gf.pending = false;
-    if (gf.va != gf.last_va) {
-        gf.last_va = gf.va;
-        gf.repeats = 0;
-    } else if (++gf.repeats > 4) {
+    if (gf.va != last->va) {
+        last->va = gf.va;
+        last->repeats = 0;
+    } else if (++last->repeats > 4) {
         /* The kernel resolved it but the probe still fails: give up on
          * this call (it fails as it always did) rather than loop. */
         if (gles_host_refuse("guest-read:fault-dropped")) {
@@ -158,11 +175,10 @@ static void gles_guest_fault_in(CPUState *cpu)
                     (uint64_t)gf.va, gf.slot, gf.type == MMU_DATA_STORE ? "store" : "load",
                     cpu_get_phys_page_debug(cpu, gf.va) == -1 ? "unmapped" : "mapped");
         }
-        gf.repeats = 0;
-        return;
+        last->repeats = 0;
+        return false;
     }
-    /* Raises the data abort and does not return (unless it is mapped now). */
-    probe_access(cpu_env(cpu), gf.va, 1, gf.type, cpu_mmu_index(cpu, false), 0);
+    return true;
 }
 
 static bool gles_null_render(void)
@@ -220,7 +236,7 @@ static int64_t gles_run_batch(CPUState *cpu, qc_gles_args_t *a)
     return 0;
 }
 
-int64_t qc_handle_gles(CPUState *cpu, qc_gles_args_t *a)
+static int64_t gles_handle_call(CPUState *cpu, qc_gles_args_t *a)
 {
     if (a->slot == GLES_OP_BATCH) {
         return gles_run_batch(cpu, a);
@@ -271,7 +287,6 @@ int64_t qc_handle_gles(CPUState *cpu, qc_gles_args_t *a)
             if (!gf.pending) {
                 gles_host_refuse("guest-read:spill:%u", a->slot);
             }
-            gles_guest_fault_in(cpu);
             return -1;
         }
     }
@@ -295,9 +310,27 @@ int64_t qc_handle_gles(CPUState *cpu, qc_gles_args_t *a)
         return 0;
     }
 
-    int64_t r = gles_host_call(cpu, a->slot, a->ctx, argc, args);
-    gles_guest_fault_in(cpu);
-    return r;
+    return gles_host_call(cpu, a->slot, a->ctx, argc, args);
+}
+
+int64_t qc_handle_gles(CPUState *cpu, qc_gles_args_t *a)
+{
+    MMUAccessType type;
+    int64_t result;
+    vaddr va;
+    bool fault;
+
+    g_mutex_lock(&gles_call_lock);
+    result = gles_handle_call(cpu, a);
+    fault = gles_guest_fault_take(cpu);
+    va = gf.va;
+    type = gf.type;
+    g_mutex_unlock(&gles_call_lock);
+    if (fault) {
+        /* Raises the data abort and does not return (unless it is mapped now). */
+        probe_access(cpu_env(cpu), va, 1, type, cpu_mmu_index(cpu, false), 0);
+    }
+    return result;
 }
 
 void qc_gles_dump_stats(void)

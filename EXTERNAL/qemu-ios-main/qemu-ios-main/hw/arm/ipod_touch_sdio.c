@@ -287,6 +287,10 @@ static void sdpcm_send(IPodTouchSDIOState *s, uint8_t channel,
      * bytes by its own size test, and sdpcm_handle_cdc clamps to CDC_MAX_PAYLOAD
      * on a get and to the received frame length on a set.
      */
+    if (s->usb_send) {
+        s->usb_send(s->usb, channel, payload, payload_len);
+        return;
+    }
     uint32_t len = SDPCM_HDRLEN + payload_len;
     uint8_t *buf = g_malloc0(len);
 
@@ -594,6 +598,9 @@ static void sdio_arm_autojoin(IPodTouchSDIOState *s)
 static unsigned cdc_hdrlen(IPodTouchSDIOState *s, uint32_t len,
                            uint32_t payload_len)
 {
+    if (s->usb_send) {
+        return CDC_HDRLEN_STATUS;   /* the chips on USB came after the short form */
+    }
     if (len >= payload_len) {
         uint32_t hdr = len - payload_len;
         if (hdr == CDC_HDRLEN || hdr == CDC_HDRLEN_STATUS) {
@@ -951,6 +958,31 @@ void ipod_touch_sdio_setup_net(IPodTouchSDIOState *s)
                           "wifi", &DEVICE(s)->mem_reentrancy_guard, s);
     qemu_format_nic_info_str(qemu_get_queue(s->nic), s->conf.macaddr.a);
     trace_sdio("[SDIO] network backend 'wifi0' attached\n");
+}
+
+/*
+ * The dongle's firmware behind USB instead of SDIO (hw/arm/bcm43xx_usb.c): the bus carries the CDC and BDC
+ * frames bare, without SDPCM's headers, sequence numbers and credit.
+ */
+void ipod_touch_sdio_usb_start(IPodTouchSDIOState *s)
+{
+    s->cdc_hdrlen = CDC_HDRLEN_STATUS;
+    s->bdc_hdrlen = BDC_HDRLEN_STD;
+    s->dongle_started = true;
+}
+
+void ipod_touch_sdio_usb_control(IPodTouchSDIOState *s, const uint8_t *cdc, uint32_t len)
+{
+    if (s->dongle_started && len >= CDC_HDRLEN_STATUS) {
+        sdpcm_handle_cdc(s, cdc, len);
+    }
+}
+
+void ipod_touch_sdio_usb_data(IPodTouchSDIOState *s, const uint8_t *frame, uint32_t len)
+{
+    if (s->dongle_started) {
+        sdio_tx_data(s, frame, len);
+    }
 }
 
 /* One frame written by the host on function 2. */
@@ -1588,7 +1620,7 @@ static void ipod_touch_sdio_reset(DeviceState *dev)
 static const VMStateInfo vmstate_sdio_backplane = {
     .name = "sdio-backplane", .get = sdio_get_backplane, .put = sdio_put_backplane,
 };
-static const VMStateInfo vmstate_sdio_frames = {
+const VMStateInfo vmstate_sdio_frames = {
     .name = "sdio-frames", .get = sdio_get_frames, .put = sdio_put_frames,
 };
 

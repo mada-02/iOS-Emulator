@@ -77,7 +77,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8930PMGRState, S5L8930_PMGR)
  * Watchdog; the names follow iBoot's rPMGR_WDOG_TMR/RST/INTR/CTL. At +0x2020 on the A4, +0x3020 on the
  * A5 (the "a5" property; DT wdt reg 0x3F103020), the same four registers, which the 10B329
  * AppleS5L8930XWatchDogTimer drives as: arm = TMR <- 0, INTR <- RST / 2, RST <- 10 s of ticks, CTL <- 0xd;
- * its interrupt (AIC 4) handler sets CTL bit 1 (acknowledge) and kicks; disarm = CTL <- 0; and the
+ * its interrupt (AIC 4) handler sets CTL bit 1 (acknowledge) and kicks, in either order (8.x and 9.x
+ * acknowledge first, with the count still past INTR: the interrupt comes as the count reaches INTR, once,
+ * or their next one follows at once and finds the other core still to answer); disarm = CTL <- 0; and the
  * platform function 'WDTr', the kernel's way to restart the machine (a panic's restart among them),
  * CTL |= 4, RST <- 0, TMR <- 0, then spins until the reset.
  */
@@ -143,6 +145,7 @@ struct S5L8930PMGRState {
     S5L8930EventTimer evt[2];
     QEMUTimer *wdog_timer;
     uint64_t wdog_start;
+    bool wdog_passed;           /* the count has reached INTR and raised its interrupt since it was last below */
     qemu_irq wdog_irq;
     bool a5;                    /* "a5": the S5L8940X's watchdog address and registers */
 };
@@ -333,13 +336,15 @@ static void wdog_check(S5L8930PMGRState *s)
     uint64_t next = UINT64_MAX;
 
     timer_del(s->wdog_timer);
-    if ((*ctl & WDOG_CTL_IRQ_EN) && !(*ctl & WDOG_CTL_IRQ)) {
+    if (*ctl & WDOG_CTL_IRQ_EN) {
         uint32_t intr = s->regs[WDOG(s, WDOG_INTR) / 4];
 
-        if (count >= intr) {
-            *ctl |= WDOG_CTL_IRQ;
-        } else {
+        if (count < intr) {
+            s->wdog_passed = false;
             next = intr - count;
+        } else if (!s->wdog_passed) {
+            s->wdog_passed = true;
+            *ctl |= WDOG_CTL_IRQ;
         }
     }
     wdog_update_irq(s);
@@ -617,6 +622,7 @@ static void s5l8930_pmgr_reset(DeviceState *dev)
 
     timer_del(s->wdog_timer);
     s->wdog_start = 0;
+    s->wdog_passed = false;
     qemu_irq_lower(s->wdog_irq);
     s->core_on = 1;             /* the machine's reset leaves the other cores off */
     /*
@@ -715,7 +721,7 @@ static void s5l8930_pmgr_finalize(Object *obj)
 
 static const VMStateDescription vmstate_s5l8930_pmgr = {
     .name = TYPE_S5L8930_PMGR,
-    .version_id = 3,
+    .version_id = 4,
     .minimum_version_id = 1,
     .post_load = s5l8930_pmgr_post_load,
     .fields = (const VMStateField[]) {
@@ -724,6 +730,7 @@ static const VMStateDescription vmstate_s5l8930_pmgr = {
         VMSTATE_TIMER_PTR_V(wdog_timer, S5L8930PMGRState, 2),
         VMSTATE_UINT64_V(wdog_start, S5L8930PMGRState, 2),
         VMSTATE_UINT32_V(core_on, S5L8930PMGRState, 3),
+        VMSTATE_BOOL_V(wdog_passed, S5L8930PMGRState, 4),
         VMSTATE_STRUCT_ARRAY(evt, S5L8930PMGRState, 2, 1,
                              vmstate_s5l8930_evt, S5L8930EventTimer),
         VMSTATE_END_OF_LIST()
