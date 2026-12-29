@@ -6,17 +6,18 @@ Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3
 
 | iOS | Prepares | Starts | Touch | Clean shutdown | Wi-Fi |
 | --- | --- | --- | --- | --- | --- |
-| 5.0 (9A334) | yes | home screen | yes | yes | no (problem 3) |
-| 5.1.1 (9B206) | yes | home screen | yes | yes | no (problem 3) |
-| 6.1.3 (10B329) | yes | home screen | yes | yes | **yes**: Safari loaded example.com |
-| 7.0 (11A465) | yes | lock screen | not checked | yes | no (problem 4) |
-| 7.1.2 (11D257) | yes | home screen | yes | yes | not checked, likely problem 4 |
-| 8.4.1 (12H321) | **no** (problem 1) | with older builds: SpringBoard restarted in a loop | - | - | - |
+| 5.0 (9A334) | yes | home screen | yes | yes | yes |
+| 5.1.1 (9B206) | yes | home screen | yes | yes | yes |
+| 6.1.3 (10B329) | yes | home screen | yes | yes | yes: Safari loaded example.com |
+| 7.0 (11A465) | yes | lock screen | not checked | yes | not checked: prepare it again first (boot argument) |
+| 7.1.2 (11D257) | yes | home screen | yes | yes | yes: Safari loaded example.com |
+| 8.4.1 (12H321) | yes | home screen | yes | yes | yes (an address; no page tried) |
 | 9.0 (13A344) | yes | never booted | - | - | - |
-| 9.3.6 (13G37) | yes | with an older build: its interface, on the Trust question | yes (it woke) | no, with that build | not checked |
+| 9.3.6 (13G37) | yes | its interface, on Setup | yes | **no** (problem 1) | yes (an address) |
 
-Also checked: save and restore on 6.1.3 (Wi-Fi included), 5.1.1 and 7.1.2; the shell and typing on 6.1.3. The binaries in
-`resources/` were checked last on 6.1.3 and on the iPhone 4 with 7.1.2: with those exact files the 4S unlocked to its home screen with Wi-Fi, and the iPhone 4 reached its lock screen.
+Also checked: save and restore on 6.1.3 (Wi-Fi included), 5.1.1 and 7.1.2; the shell on 6.1.3 and 8.4.1; typing on 6.1.3 and 7.1.2.
+The binaries in `resources/` were checked last, without MSYS2 on PATH, on 6.1.3 (with a save and restore) and on the
+iPhone 4 with 7.1.2; both unlocked to their home screens with Wi-Fi.
 
 **Not checked:** jailbreaking with these changes (any version), the window (only `--run` was used), and every device other
 than the 4S and the iPhone 4. The activation, Setup and guest tools code in firmwarekit is shared with those, and the
@@ -24,28 +25,33 @@ iPod touch 2G couldn't be prepared by hand because `firmwarekit` needs its boot 
 
 ## Open problems, in the order to take them
 
-1. **8.4.1 panics in its install boot** (`kernel abort type 4: fault_addr=0x0`), about 6 s in. Just before, the engine
-   says `processing error (periodic schedule, state 1011, 0 iTDs) - resetting ehci HC`. State 1011 is `EST_EXECUTE` in
-   `hw/usb/hcd-ehci.c`: `ehci_execute` returned -1 for an interrupt transfer without printing why, which leaves two causes,
-   a transfer over `BUFF_SIZE` or `usb_packet_map` failing (a buffer address that isn't RAM). QEMU then resets the
-   controller behind the kernel's back. That this causes the panic is likely but not proven. Next: print the qTD at those two returns.
-   The message is older than the Wi-Fi chip, but 8.4.1 did install before the chip was added. If the real fix takes long,
-   hide `arm-io/usb-complex/usb-ehci/wlan` in the install boot only (`extra()` in `n94_recipe.rs`).
-2. **9.3.6 with the new preparation hasn't been seen past its first-boot progress bar.** It was at about 88% when a 260 s run ended. It's slow: about 5 minutes for the
-   first boot, over 2 for the next. Check that Setup's "Update Completed" page is gone, then the shell, typing and shutdown.
-   The guest tools should now start on 8 and 9 (see launchd below), which was never confirmed on a running device.
-3. **5.x Wi-Fi:** the chip connects, but the USB driver refuses its own first transfer (`allocateTDs returned error
-   e00002e2`). In 5.0 that error means the endpoint's packet size is 0 (0x808aa340, from the queue head's bits 16-26).
-   The caller passes it in, probably from the port's speed. Follow who calls the endpoint's constructor (0x808a92d0).
-4. **7.x Wi-Fi:** the firmware loads, then `invalid interrupt header 0x1`. 6.1.3 wants the notification's first byte to be 1
-   (`response_available` in `bcm43xx_usb.c`); 7.x wants something else. Read `validUsbHdr` in the 7.x kernel.
+1. **9.3.6 doesn't start the guest tools:** no `it_boot` line in `serial.log`, though firmwarekit adds its job to launchd's
+   list (`launchd_cache.rs`) and the same works on 8.4.1. So no shell, typing or clean shutdown. Compare the two lists
+   with `xpcd.py`, then what 9.x's launchd wants of a job.
+2. **9.3.6 still opens Setup** ("Hello", then "Update Completed") in spite of `ForceNoBuddy` and `SetupVersion` 10. The
+   file on the device hasn't been read yet, which needs problem 1. 8.4.1, with the same keys, goes to its home screen.
+3. **8.4.1's typing:** `ui.dump` says `it_typein` didn't answer. The Trust question was on screen at the time, so try
+   again without it.
+4. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer.
 5. **Wrong checksums:** 5.0's SHA-1 in the catalog was wrong (Apple's own ETag matched the download), so the app would have
    refused it. It's fixed; the versions that were never downloaded could have the same fault.
 6. Then the other versions, jailbreaking on 5 to 7, and the other A5s: iPad 2, iPod touch 5, iPad mini. The last two use
    a BCM4334 (USB `0a5c:bd1a`), which `bcm43xx_usb.c` could grow into.
 
+An interrupted first boot (iOS is still behind its progress bar) brings Setup back on 7.1.2. The first boot takes about 2
+minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
 ## What was found and changed
 
+- **8.4.1's install panic:** iOS 8 keeps placeholders in the EHCI's periodic list, queue heads with no microframe to run
+  in (S-mask 0) and no transfer. QEMU ran them, reading the "transfer" from address 0 (`hcd-ehci.c`).
+- **SpringBoard on 8.x and 9.x:** firmwarekit sent its output to `/dev/console`, which 8.x's launchd opens as `mobile` and
+  may not (exit code 78). Then it aborted in CoreImage: our `EAGLContext` had no `setDebugLabel:`. `add_methods.py` adds
+  methods to the built `OpenGLES`, and iOS 8 and 9 now get that build instead of the one in `armv7.itpack`.
+- **5.x's Wi-Fi:** its USB driver keeps its lists in the SRAM's last 64 KiB, which wasn't there (`n94.c`); it offers 16 KiB for
+  an answer, over QEMU's limit (`usb.h`); and it waits for the chip after pulsing its reset, which the PMU model
+  missed (registers 0x61 on, `s5l8940_d1881.c`).
+- **7.x's Wi-Fi and later:** the driver frames USB traffic in a newer header unless `wlan.hsic.oldfw=1` is in the boot
+  arguments, and holds every frame for flow control credits unless the chip refuses the `tlv` command.
 - **launchd on 8 and 9** takes its jobs from a property list inside the dyld shared cache (`xpcd_cache.dylib`), so nothing
   firmwarekit put in `/System/Library/LaunchDaemons` ran: no guest tools, no SpringBoard settings. `launchd_cache.rs`
   rewrites that list. iOS 9 also has no `launchctl` on its system volume; its restore ramdisk does.
@@ -62,8 +68,10 @@ iPod touch 2G couldn't be prepared by hand because `firmwarekit` needs its boot 
 - **Activation** knows 8.x's and 9.x's activation daemons. **Setup** needs `SetupVersion` 7 on 8.4.1 and 10 on 9.3.6.
 - iOS 7 and later may ask "Trust This Computer?". The app now says so instead of "Pairing dialog response pending".
 
-Worth knowing: `resources/guest-tools/OpenGLES` was patched with iOS 9's extra names (`contrib/gles-public/add_names.py`), but
-`armv7.itpack` still holds the old copy, and the guest package installs its own. Check which one ends up on a 9.x device.
+Worth knowing: `hsic-debug=0xffff hsic-debug-wlan=0xffff` in the boot arguments makes 5.x's kernel log each step of the chip's
+USB port. On 8.x, `launchctl print system/<job>` (a `shell` request with `"sh":false`) says why a job doesn't start.
+Crash reports are in `/private/var/mobile/Library/Logs/CrashReporter`; the guest agent's `put` and `spawn` can run a small unsigned
+reader for them, which the worker has no command for (a test build got one, and was thrown away).
 
 ## Testing
 
@@ -82,5 +90,5 @@ tools\prof.py, gdb.py                                 sample a guest started wit
 tools\xr.py, kfn.py, dsc.py, xpcd.py                  kernels, the shared cache and launchd's list, disassembled
 ```
 
-Test devices: 500 (5.0), 511 (5.1.1), 613 (6.1.3), 700 (7.0), 712 (7.1.2), 900 (9.0), 936 (9.3.6), 90712 (iPhone 4, 7.1.2).
-841 is an incomplete 8.4.1 and must be prepared again. 511 and 712 were prepared by older builds.
+Test devices: 500 (5.0), 511 (5.1.1), 613 (6.1.3), 700 (7.0), 712 (7.1.2), 841 (8.4.1), 900 (9.0), 936 (9.3.6), 90712 (iPhone 4,
+7.1.2). 712, 841 and 936 are from the current build; 700 and 900 must be prepared again (boot argument, SpringBoard's job).
