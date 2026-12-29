@@ -122,11 +122,11 @@ network.
 
 ### The iPhone 4S (experimental)
 
-The iPhone 4S is the first device here with Apple's A5 chip, and it's marked **Experimental**. iOS 6.1.3
-is the version checked to work: plain or jailbroken, it starts to the home screen and shuts down
-cleanly, and typing, the files, opening apps and the terminal work (Cydia too, when jailbroken). It has no Wi-Fi yet, so no internet or web proxy, and no
-save states. The other versions are listed but untried: when tried, 5.1.1 and 7.1.2 stopped during
-preparation, and 8.x and 9.x can't be prepared yet. Jailbreaking is offered up to iOS 7.
+The iPhone 4S is the first device here with Apple's A5 chip, and it's marked **Experimental**. iOS 5.0,
+5.1.1, 6.1.3, 7.0 and 7.1.2 have been checked to start, and save states work. Internet works on 6.1.3; on
+5.x and 7.0 Wi-Fi doesn't connect yet. iOS 9.3.6 has started but isn't finished, 8.4.1 can't be prepared
+yet, and the other versions are listed but untried. Jailbreaking is offered up to iOS 7 and checked on
+6.1.3. The details are in [notes/iphone-4s](notes/iphone-4s/README.md).
 
 ## Building and running
 
