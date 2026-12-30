@@ -30,14 +30,17 @@
  *   0x4200 + 4w  HW_STATE    the input lines
  *   0x5000 + 0x80c + 0x10..0x28  CPU c's bank of the 0x2010..0x2028 registers
  *
- * The kext loops on IACK until it reads type 0 and never unmasks a vector
- * after handling it, so acknowledging does not mask here: a level line
- * that stays up is reported again. An IPI does get masked as IACK reports it,
- * until the kext unmasks it (IPI_MASK_CLR, its enableVectorHard): one that
- * arrives while its vector is disabled is only noted as pending, neither
- * cleared nor masked, and the loop goes on. Reported again there, it held the
- * core in that loop for good on 8.x and 9.x, which raise an IPI to themselves
- * at every timer tick ("WDT timeout: CPU 1 failed to respond").
+ * IACK masks what it reports, vector or IPI, as Linux's apple-aic driver also
+ * says. The kext (checked on 6.1.3, 7.1.2, 8.4.1 and 9.3.6) counts on it: it
+ * notes the vector as disabled before calling the handler, and unmasks it
+ * afterwards (MASK_CLR or IPI_MASK_CLR), or leaves that to the thread that
+ * will do the work. So one core handles an interrupt at a time. Without it, a
+ * line that was still up reached the other core or came twice, and handlers
+ * panicked on work already done: "Unexpected Display Pipe interrupt", "CDMA M2M
+ * unexpected interrupt". An IPI that arrives while its vector is disabled is
+ * only noted as pending, neither cleared nor masked again; reported again, it
+ * held the core in the kext's IACK loop for good on 8.x and 9.x, which raise an
+ * IPI to themselves at every timer tick ("WDT timeout: CPU 1 failed to respond").
  * The kext panics on event type 6
  * ("kAICIackVecTypeTimer"): the per-CPU timer reaches the kernel's rtclock
  * as FIQ, not through IACK. The 10B329 kernel's rtclock writes TMR_CNT
@@ -65,7 +68,6 @@
 #include "qemu/log.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
-#include "qemu/cutils.h"
 #include "hw/core/irq.h"
 #include "qapi/error.h"
 #include "hw/core/qdev-properties.h"
@@ -135,7 +137,6 @@ typedef struct S5L8940AICCpu {
     uint32_t tmr_state;
     uint32_t tmr_int_stat;
     uint64_t tmr_start;         /* timebase tick the countdown began at */
-    uint32_t claimed[AIC_WORDS];  /* vectors this CPU's IACK took, hidden from the others */
     QEMUTimer *timer;
     struct S5L8940AICState *aic;
     int index;
@@ -155,8 +156,6 @@ struct S5L8940AICState {
     uint32_t hw_state[AIC_WORDS];
     uint32_t sw_state[AIC_WORDS];
     uint32_t mask[AIC_WORDS];
-    uint32_t once[AIC_WORDS];     /* vectors reported once per assertion (s5l8940_aic_report_once) */
-    uint32_t reported[AIC_WORDS]; /* those of them reported since their line rose or they were unmasked */
     uint32_t target[AIC_MAX_IRQS];
     S5L8940AICCpu cpu[AIC_MAX_CPUS];
     /*
@@ -184,22 +183,6 @@ void s5l8940_aic_sw_set(DeviceState *dev, unsigned vector)
     }
 }
 
-/*
- * Report a vector once, until its line drops or the kext unmasks it. A worker thread handles some interrupts: the first
- * report soft-disables the vector and wakes the thread, and the second, as the line is still up, makes the kext mask it.
- * A core that stalls between reading that second report and acting on it (its host thread is descheduled) finds the
- * thread done and the vector enabled again, and takes the report for a new interrupt. AppleCDMA's memory-to-memory
- * channels panic on one with nothing done ("CDMA M2M unexpected interrupt"). On the hardware the gap is nanoseconds.
- * This is enough for 6.x. 7.1.2 still panicked so once ("CHN1: M2M unexpected interrupt"), by a way not found yet.
- */
-void s5l8940_aic_report_once(DeviceState *dev, unsigned vector)
-{
-    S5L8940AICState *s = S5L8940_AIC(dev);
-
-    assert(vector < s->num_irqs);
-    s->once[vector / 32] |= 1u << (vector % 32);
-}
-
 static uint64_t aic_ticks(S5L8940AICState *s)
 {
     return muldiv64(qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->tick_base_ns,
@@ -213,26 +196,11 @@ static unsigned aic_current_cpu(S5L8940AICState *s)
     return c < s->num_cpus ? c : 0;
 }
 
-/*
- * The vector IACK would report to CPU c, or -1. Lowest number first.
- *
- * A vector targets both cores (TARGET_CPU = 3 for every registered one but the per-CPU lines) and
- * is taken by one of them: the core whose IACK reads it first claims it, and the other core no
- * longer sees it (its IRQ drops, or its IACK goes on to the next event) until the claiming core's
- * dispatch loop is over, its IACK reading "none". Delivered to both, the display pipe's interrupt
- * ran its handler on both cores at once and the second one panicked on a status the first had
- * cleared ("Unexpected Display Pipe interrupt").
- */
+/* The vector IACK would report to CPU c, or -1. Lowest number first. */
 static int aic_pending_vector(S5L8940AICState *s, unsigned c)
 {
     for (unsigned w = 0; w < DIV_ROUND_UP(s->num_irqs, 32); w++) {
-        uint32_t pend = (s->hw_state[w] | s->sw_state[w]) & ~s->mask[w] & ~s->reported[w];
-
-        for (unsigned o = 0; o < s->num_cpus; o++) {
-            if (o != c) {
-                pend &= ~s->cpu[o].claimed[w];
-            }
-        }
+        uint32_t pend = (s->hw_state[w] | s->sw_state[w]) & ~s->mask[w];
 
         while (pend) {
             unsigned n = w * 32 + ctz32(pend);
@@ -269,19 +237,9 @@ static uint32_t aic_iack(S5L8940AICState *s, unsigned c)
     uint32_t ipi;
 
     if (n >= 0) {
-        if (!(cpu->claimed[n / 32] & (1u << (n % 32)))) {
-            cpu->claimed[n / 32] |= 1u << (n % 32);
-            aic_update(s);
-        }
-        if (s->once[n / 32] & (1u << (n % 32))) {
-            s->reported[n / 32] |= 1u << (n % 32);
-            aic_update(s);
-        }
-        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;
-    }
-    if (!buffer_is_zero(cpu->claimed, sizeof(cpu->claimed))) {
-        memset(cpu->claimed, 0, sizeof(cpu->claimed));
+        s->mask[n / 32] |= 1u << (n % 32);
         aic_update(s);
+        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;
     }
     ipi = aic_pending_ipi(cpu);
     if (!ipi) {
@@ -520,7 +478,6 @@ static void s5l8940_aic_write(void *opaque, hwaddr off, uint64_t val64, unsigned
         break;
     case AIC_MASK_CLR ... AIC_HW_STATE - 4:
         s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;
-        s->reported[(off - AIC_MASK_CLR) / 4] &= ~val;
         break;
     case AIC_PER_CPU ... AIC_PER_CPU_END - 4: {
         unsigned bc = (off - AIC_PER_CPU) / AIC_PER_CPU_STRIDE;
@@ -588,7 +545,6 @@ static void s5l8940_aic_set_irq(void *opaque, int n, int level)
         s->hw_state[n / 32] |= bit;
     } else {
         s->hw_state[n / 32] &= ~bit;
-        s->reported[n / 32] &= ~bit;
     }
     aic_update(s);
 }
@@ -601,7 +557,6 @@ static void s5l8940_aic_reset(DeviceState *dev)
     s->fiq_ready = false;
     memset(s->sw_state, 0, sizeof(s->sw_state));
     memset(s->mask, 0xff, sizeof(s->mask));          /* everything masked */
-    memset(s->reported, 0, sizeof(s->reported));
     memset(s->target, 0, sizeof(s->target));
     s->tick_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     for (unsigned c = 0; c < AIC_MAX_CPUS; c++) {
@@ -612,7 +567,6 @@ static void s5l8940_aic_reset(DeviceState *dev)
         cpu->ipi_mask = IPI_OTHER | IPI_SELF;
         cpu->tmr_cfg = cpu->tmr_load = cpu->tmr_state = cpu->tmr_int_stat = 0;
         cpu->tmr_start = 0;
-        memset(cpu->claimed, 0, sizeof(cpu->claimed));
     }
     aic_update(s);
 }
@@ -669,8 +623,8 @@ static void s5l8940_aic_finalize(Object *obj)
 
 static const VMStateDescription vmstate_s5l8940_aic_cpu = {
     .name = "s5l8940.aic.cpu",
-    .version_id = 2,
-    .minimum_version_id = 1,
+    .version_id = 3,
+    .minimum_version_id = 3,
     .fields = (const VMStateField[]) {
         VMSTATE_UINT32(ipi_pending, S5L8940AICCpu),
         VMSTATE_UINT32(ipi_mask, S5L8940AICCpu),
@@ -679,7 +633,6 @@ static const VMStateDescription vmstate_s5l8940_aic_cpu = {
         VMSTATE_UINT32(tmr_state, S5L8940AICCpu),
         VMSTATE_UINT32(tmr_int_stat, S5L8940AICCpu),
         VMSTATE_UINT64(tmr_start, S5L8940AICCpu),
-        VMSTATE_UINT32_ARRAY_V(claimed, S5L8940AICCpu, AIC_WORDS, 2),
         VMSTATE_TIMER_PTR(timer, S5L8940AICCpu),
         VMSTATE_END_OF_LIST()
     }
@@ -687,8 +640,8 @@ static const VMStateDescription vmstate_s5l8940_aic_cpu = {
 
 static const VMStateDescription vmstate_s5l8940_aic = {
     .name = TYPE_S5L8940_AIC,
-    .version_id = 3,
-    .minimum_version_id = 2,
+    .version_id = 4,
+    .minimum_version_id = 4,
     .fields = (const VMStateField[]) {
         VMSTATE_INT64(tick_base_ns, S5L8940AICState),
         VMSTATE_UINT32(glb_cfg, S5L8940AICState),
@@ -696,9 +649,8 @@ static const VMStateDescription vmstate_s5l8940_aic = {
         VMSTATE_UINT32_ARRAY(hw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(sw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(mask, S5L8940AICState, AIC_WORDS),
-        VMSTATE_UINT32_ARRAY_V(reported, S5L8940AICState, AIC_WORDS, 3),
         VMSTATE_UINT32_ARRAY(target, S5L8940AICState, AIC_MAX_IRQS),
-        VMSTATE_STRUCT_ARRAY(cpu, S5L8940AICState, AIC_MAX_CPUS, 1,
+        VMSTATE_STRUCT_ARRAY(cpu, S5L8940AICState, AIC_MAX_CPUS, 3,
                              vmstate_s5l8940_aic_cpu, S5L8940AICCpu),
         VMSTATE_END_OF_LIST()
     }

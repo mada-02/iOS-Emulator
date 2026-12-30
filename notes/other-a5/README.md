@@ -1,7 +1,7 @@
 # The other A5 devices: what each one needs
 
-The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too), and so does the iPad 2 Wi-Fi, on
-6.1.3 to 9.3.5. This is what was learnt from it, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
+The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too), and so do both iPad 2 Wi-Fis (2011 and
+2012), on 6.1.3 to 9.3.5. This is what was learnt from it, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
 10B329, the same for every board), compared with the 4S's on 2026-12-29. What is a guess says so.
 
 ## The iPad 2 Wi-Fi on 6.1.3
@@ -14,38 +14,32 @@ Jailbroken it has all the 4S has on 6.1.3: Cydia, Substrate loaded in SpringBoar
 **After `build.sh install`, rebuild the app too.** An exe older than the catalog used to close when a board it didn't know was picked; `Catalog()` now
 leaves such boards out (`KnownBoard`), checked with a made-up board in the catalog.
 
-## Where it was left (2026-12-30, second session)
+## Where it was left (2026-12-30, third session)
 
-**The iPad 2 Wi-Fi on 7.1.2, 8.4.1 and 9.3.5 (stock)** prepares without any change to firmwarekit and reaches the home screen, with SpringBoard, backboardd,
-mediaserverd and wifid running (9.3.5's `mediaserverd` too, unlike the 4S's on 9.3.6). Taps on 7.1.2 are within 2 points, with 6.1.3's fit; not measured on 8.x and 9.x.
-Typing works on 7.1.2, and `info` and files on 7.1.2 and 8.4.1. First boots: about 1.5 minutes on 7.1.2, 3 on 8.4.1, 5 on 9.3.5.
+**Both iPad 2 Wi-Fis (iPad2,1 and the 2012 iPad2,4) pass on 6.1.3, 7.1.2, 8.4.1 and 9.3.5:** home screen, touch, a web page in Safari, turning, USB (`info`, files), the
+services, a clean shutdown (`pad.py`, from real boots; the iPad2,4's web page on 6.1.3 was last loaded in the second session). The iPad 2 jailbroken
+starts on 7.1.2, 8.4.1 and 9.3.5, with AFC2 listing the root (Cydia and a writable root checked on 8.4.1; Cydia not opened). The iPad2,4 is released: its catalog entries are `experimental`.
 
-**The iPad2,4 (S5L8942, `k93aap`, `-M iPad-2-2012`)** is in the source of the engine, firmwarekit and app. On 6.1.3 it passes everything: home screen, services, USB, a web page,
-turning, clean shutdown. 7.1.2 reaches its home screen with its services and USB. 8.4.1 and 9.3.5 prepare, but their first boots were cut up by the PC going to
-sleep: 9.3.5 has its services but was still behind its progress bar on the second boot, 8.4.1's second first boot wasn't looked at.
+The three open problems of the second session were one missing piece of the model each:
 
-**It isn't installed:** `resources/` has the engine and firmwarekit from before this session, so the iPad2,4's catalog entries are `coming_soon` (the app hides them). To release it: finish the panic below, `build.sh all`
-(the engine in `EXTERNAL/build/dll` right now is a **debug build with random stalls, don't install it**), set the entries' status, rebuild the app. Save states will stop loading then.
+1. **The kernel panic in the AES DMA:** the A5's interrupt controller **masks a vector as IACK reports it**, and the kext unmasks it after the handler. The model didn't, on a wrong
+   note about the kext, and made up for it twice (`claimed`, `report_once`). Both are gone. With `dbg.py`'s stalls, 8 of 8 boots are clean (4 of 6.1.3, 4 of 7.1.2).
+2. **iOS 7 and later didn't turn:** the device tree's `/product product-id` was zero, so CoreMotion found no gyro and never looked at the accelerometer. The engine fills it in now
+   (`product_id` in `s5l8940.c`), so devices prepared before get it too. It's in the board's own iBoot; the ids of all devices also stand in 8.4.1's shared cache, 36 bytes apart
+   around file offset 0xf3f7790, and the one that is in a board's iBoot is that board's.
+   **With the id alone iOS crawled** (no unlocking on 8.4.1, no shutdown in time): it starts the gyro, whose two interrupt pins weren't wired (`gyro_int`). A new board needs both.
+3. **Safari on 7.1.2 loaded forever:** 7.x's Wi-Fi driver puts several frames in one SDIO write, behind a list for the IOP (`44 55 55 44`), and the model took the list for a frame
+   and lost them all. `sdio_send_batch` (`s5l8930_sdio.c`) does what the IOP's firmware does. That firmware is inside the kernelcache (`IOP_s5l8940xiop_firmware`): read it there.
+   Now and then it still stopped (`Pending queue stall`, `Tx: seq 103, credit 103` in `serial.log`): a frame waiting for iOS carried the sending credit of when it was queued, too old
+   after a burst. `sdpcm_credit` (`ipod_touch_sdio.c`) goes in as iOS collects the frame. 4 of 4 runs of 7.1.2 load the page since.
 
-**Next, in this order:**
-
-1. **A kernel panic in the AES DMA, on every A5,** `CDMA M2M unexpected interrupt` (6.x) or `CHN1: M2M unexpected interrupt` (7.x), `CSR 0x188`, some 10 to 15 s into a boot when the PC is busy.
-   It stays at the Apple logo afterwards. The released engine has it too.
-   - The handler enables its channel and panics if it was off: it ran once more after the work was done.
-   - 6.x, understood: the line stays up after the first report, so the AIC reports the vector again. If that core stalls before acting on the second report, a thread on the other core has
-     finished and re-enabled the vector, and the stale report counts as a new one. `s5l8940_aic_report_once` reports these two vectors once until their line drops or they're unmasked.
-     With stalls forced (`dbg.py`), 4 of 4 boots of 6.1.3 panicked before it and 0 of 6 after.
-   - **7.1.2 still panicked with that fix,** once, with Wi-Fi traced and another device running. Its handler (k93 11D257, 0x8083da14; the 4S's kernel has other addresses) was called straight from the interrupt.
-     4 boots with `dbg.py`'s stalls were clean, so the hole is somewhere it doesn't stall. Not understood yet. Try longer stalls, a stall after every AIC and DMA access, and `-trace enable=ipod_touch_sdio_log`, which slows everything.
-2. **iOS 7 and later don't turn on the A5s** (iPad 2 and 4S; 6.1.3 does). iOS never reads the accelerometer: it only arms the chip's jolt interrupt (registers 0x30 to 0x33) and never asks for a
-   `ReportInterval`, though Safari is open. The iPhone 4 (A4) on 7.1.2 polls it 10 times a second there (`safturn.py`), so the model is fine and the difference is in user space or the A5's device tree. Not the side switch (tried both ways).
-3. **Safari on 7.1.2 loads forever** (iPad 2, Wi-Fi on SDIO), though iOS has its address and reaches the proxy, where its TLS handshakes end early. 6.1.3 loads pages. `web.py` traces it, but its only run hit the panic. Ruled out: `tlv`
-   flow control (not asked for on SDIO); `bus:txglom` is about the chip's own frames. A page on 8.4.1 and 9.3.5 wasn't tried. From a snapshot, 7.x and later stay offline: use a real boot (`pad.py <device> <app> boot`).
-4. The iPad2,4 on 8.4.1 and 9.3.5, and **the iPad 2 jailbroken** on 7.1.2, 8.4.1 and 9.3.5: prepared (272, 285, perhaps 294), never started. The app already offers it.
-5. The iPod touch 5 and iPad mini, which also need **pictures drawn** in the style of `resources/skins/` (the rules are in CLAUDE.md,
-   "Device pictures"). The iPad 2 wears `ipad.svg`; one of its own (thinner bezel edge, same screen) can wait.
+**Next:** the iPod touch 5 and iPad mini, which also need **pictures drawn** in the style of `resources/skins/` (the rules are in CLAUDE.md, "Device pictures"). The iPad 2 wears
+`ipad.svg`; one of its own (thinner bezel edge, same screen) can wait.
 
 Not checked on the iPad 2: sound, long sleeps, the window's landscape button (`--run`'s motion works), installing an app, and the compass, whose DT mount (`100 ff 10000`) the AK8975 model ignores.
+
+What cost time: **press Home before a test swipe.** The display sleeps 30 s after a boot, and a swipe on a sleeping device looks like broken touch. And a slide on an unlocked
+home screen holds an icon, until they all shake and no tap opens anything.
 
 ## What the iPad 2 taught
 
@@ -64,9 +58,9 @@ Not checked on the iPad 2: sound, long sleeps, the window's landscape button (`-
 - **The accelerometer** has to be told "upright" again once its mount is known, or the UI starts sideways.
 - Filter a boot log for `PPNVFL` as well as `NAND`: the FTL's errors don't all say NAND. `xr.py` is quick now.
 
-Test devices, iPad2,1: 210 (6.1.3), 211 (6.1.3 jailbroken), 271 (7.1.2; its last boot was cut off by the panic), 284 (8.4.1), 293 (9.3.5). iPad2,4: 240, 247, 248, 249 (6.1.3, 7.1.2, 8.4.1, 9.3.5).
-241 and 278 are clones of 240 and 271 for `race.ps1` (their `base` is a junction to it) and can go. 620 is the 4S on 6.1.3. `app34` is the released engine, `app38`/`res38` this session's last clean one, `app36` the debug one.
-A `home` snapshot only loads in the app that saved it: 210, 284, 293 and 620 were saved with `app37`, 240 too, 247 with `app38`, 271 with `app34`.
+Test devices, iPad2,1: 210 (6.1.3), 211 (6.1.3 jailbroken), 271 (7.1.2), 272 (7.1.2 jailbroken), 284 (8.4.1), 285 (8.4.1 jailbroken), 293 (9.3.5), 294 (9.3.5 jailbroken). iPad2,4: 240, 247, 248, 249 (6.1.3, 7.1.2, 8.4.1, 9.3.5).
+241, 278 and 286 are clones of 240, 271 and 284 for side-by-side runs (their `base` is a junction to it) and can go. 620 is the 4S on 6.1.3. `app45`/`res45` is the released engine, `app40` the one with `dbg.py`'s stalls.
+A `home` snapshot only loads in the app that saved it, and none was saved with `app45` yet: `pad.py DEVICE app45 boot=70` needs none.
 
 ## The devices
 
@@ -76,7 +70,7 @@ A `home` snapshot only loads in the app that saved it: 210, 284, 293 and 620 wer
 | **iPad2,1** iPad 2 Wi-Fi (6.1.3 to 9.3.5) | k93ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | **SDIO** | D1946 | |
 | iPad2,2 iPad 2 GSM | k94ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | SDIO | D1946 | modem, GPS |
 | iPad2,3 iPad 2 CDMA | k95ap | S5L8940 | 1024x768 | 4.3 to 9.3.6 | SDIO | D1946 | modem, GPS |
-| **iPad2,4** iPad 2 (2012; not installed yet) | k93aap | **S5L8942** | 1024x768 | 5.1 to 9.3.5 | SDIO | D1946 | |
+| **iPad2,4** iPad 2 (2012; 6.1.3 to 9.3.5) | k93aap | **S5L8942** | 1024x768 | 5.1 to 9.3.5 | SDIO | D1946 | |
 | **iPod5,1** iPod touch 5 | n78ap | S5L8942 | 640x1136 | 6.0 to 9.3.5 | USB, BCM4334 | D1881 | CS42L81 audio |
 | **iPad2,5** iPad mini Wi-Fi | p105ap | S5L8942 | 1024x768 | 6.0 to 9.3.5 | USB, BCM4334 | D1946 | CS42L81 audio |
 | iPad2,6, iPad2,7 iPad mini | p106ap, p107ap | S5L8942 | 1024x768 | 6.0.1 to 9.3.6 | USB, BCM4334 | D1946 | modem |
@@ -133,7 +127,7 @@ goes by registers, not channel numbers, so the renumbered channels needed nothin
 
 ## What a new board takes in the code
 
-- **Engine:** a row in `s5l8940.c` (`S5L8940Board`: ID, I2C parts, mounts, pins, touch profile, Wi-Fi chip) with its machine type, and one in `ios_devices`
+- **Engine:** a row in `s5l8940.c` (`S5L8940Board`: ID, product ID, I2C parts, mounts, pins, the gyro's too, touch profile, Wi-Fi chip) with its machine type, and one in `ios_devices`
   (`qemu-ios-ui.c`). An S5L8942 board needs its pins to come from the board too (`iPad-2-2012` is the example). The PMU's interrupt pin
   (`0x0d`) and Wi-Fi's ready pins are still fixed in the code: the iPad mini and iPod touch have others.
 - **firmwarekit:** `kboot::Board` (screen, `board_id`, model, `chip_id`) and `for_board`, which still **falls back to the iPad 1** for a name it doesn't

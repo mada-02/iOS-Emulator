@@ -44,8 +44,8 @@ static uint64_t cdma_read(void *opaque, hwaddr offset, unsigned size)
 ("    uint32_t v = value;\n\n    if (ch == 0) {\n","    uint32_t v = value;\n\n    if (ch == 0 && (reg == 0 || reg == 8) && (v & 6)) dbg_note(reg ? 'D' : 'E', v, s->ch[1].ctrl, s->ch[2].ctrl);\n    if (ch == 0) {\n"),
 ("    case CH_CTRL:\n        if (v & CTRL_RESET) {","    case CH_CTRL:\n        if (ch <= 2) {\n            dbg_note('w', ch, v, c->ctrl);\n            if (v && v == c->ctrl && !(v & (ST_W1C | CTRL_GO | CTRL_RESET | CTRL_ABORT))) dbg_dump();\n        }\n        if (v & CTRL_RESET) {")])
 sub(F[1],[("static uint32_t aic_iack(S5L8940AICState *s, unsigned c)\n{","void dbg_note(char k, uint32_t a, uint32_t b, uint32_t c);   /* TEMPDBG */\nstatic uint32_t aic_iack(S5L8940AICState *s, unsigned c)\n{"),
-("        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;","        if (n == 51 || n == 52) dbg_note('i', n, s->hw_state[1], s->reported[1]);\n        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;"),
+("        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;","        if (n == 51 || n == 52) dbg_note('i', n, s->hw_state[1], s->mask[1]);\n        return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;"),
 ("    ipi = aic_pending_ipi(cpu);\n    if (!ipi) {","    ipi = aic_pending_ipi(cpu);\n    dbg_note('n', ipi, 0, 0);\n    if (!ipi) {"),
-("        s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;\n","        s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;\n        if ((off - AIC_MASK_CLR) / 4 == 1 && (val & 0x180000)) dbg_note('U', val, s->hw_state[1], s->reported[1]);\n"),
-("        s->mask[(off - AIC_MASK_SET) / 4] |= val;\n","        s->mask[(off - AIC_MASK_SET) / 4] |= val;\n        if ((off - AIC_MASK_SET) / 4 == 1 && (val & 0x180000)) dbg_note('M', val, s->hw_state[1], s->reported[1]);\n")])
+("        s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;\n","        s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;\n        if ((off - AIC_MASK_CLR) / 4 == 1 && (val & 0x180000)) dbg_note('U', val, s->hw_state[1], s->mask[1]);\n"),
+("        s->mask[(off - AIC_MASK_SET) / 4] |= val;\n","        s->mask[(off - AIC_MASK_SET) / 4] |= val;\n        if ((off - AIC_MASK_SET) / 4 == 1 && (val & 0x180000)) dbg_note('M', val, s->hw_state[1], s->mask[1]);\n")])
 print("on")

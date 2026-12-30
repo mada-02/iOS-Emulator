@@ -274,6 +274,12 @@ static void sdpcm_queue_frame(IPodTouchSDIOState *s, uint8_t *data, uint32_t len
     sdpcm_raise(s, I_HMB_FRAME_IND);
 }
 
+/* How far ahead of the last frame we took the host may run (byte 9 of the software header). */
+static uint8_t sdpcm_credit(const IPodTouchSDIOState *s)
+{
+    return s->rx_seq + 8;
+}
+
 /*
  * Build a frame for the host: hardware tag, software header, then the payload
  * the caller has already laid out.
@@ -301,7 +307,7 @@ static void sdpcm_send(IPodTouchSDIOState *s, uint8_t channel,
     buf[6] = 0;                      /* no hint about the next frame */
     buf[7] = SDPCM_HDRLEN;           /* payload starts right after the header */
     buf[8] = 0;                      /* no flow control */
-    buf[9] = s->rx_seq + 8;          /* credit: how far ahead the host may run */
+    buf[9] = sdpcm_credit(s);        /* renewed when the host collects the frame */
     memcpy(buf + SDPCM_HDRLEN, payload, payload_len);
 
     sdpcm_queue_frame(s, buf, len);
@@ -1352,6 +1358,12 @@ static void sdio_exec_cmd(IPodTouchSDIOState *s)
 
                 if (f) {
                     uint32_t left = f->len - f->read_off;
+
+                    if (!f->read_off) {
+                        /* The credit as it stands now: frames the host sent since this one was queued got no answer
+                         * of their own (sdpcm_receive), and with an old credit a burst of them stopped it for good. */
+                        f->data[9] = sdpcm_credit(s);
+                    }
                     uint32_t n = MIN(left, xfer_len);
                     memcpy(buf, f->data + f->read_off, n);
                     f->read_off += n;

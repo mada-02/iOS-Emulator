@@ -32,6 +32,7 @@
  *   7 sendDMACommand  +0x2c u16 cmd, +0x30 arg, +0x36 u16 blkSize,
  *                     +0x38 u16 blkCount, +0x44 segment count,
  *                     +0x4c {u32 addr, u32 len}[]; response at +0x1c
+ *                     (a write may hold several frames: sdio_send_batch)
  */
 
 #include "qemu/osdep.h"
@@ -92,6 +93,12 @@
 #define CMD7_NSEG           0x44
 #define CMD7_SEGS           0x4c
 #define CMD7_MAX_SEGS       ((S5L8930_SDIO_CMD_SIZE - CMD7_SEGS) / 8)
+
+#define CMD53               53
+#define CMD53_WRITE         (1u << 31)
+#define CMD53_BLOCKS        (1u << 27)
+#define CMD53_COUNT         0x1ffu
+#define BATCH_MAGIC         0x44555544u
 
 #define OP_INIT             2
 #define OP_FREE             3
@@ -298,6 +305,44 @@ static const MemoryRegionOps sdhc_ops = {
     .impl = { .min_access_size = 1, .max_access_size = 4 },
 };
 
+/*
+ * Several frames in one write, which 7.x's Wi-Fi driver sends when it has more than one waiting. The first block is a
+ * list for the IOP: BATCH_MAGIC, then each frame's length in blocks, up to a 0. The frames follow it, and the firmware
+ * gives each a CMD53 of its own (k93 11D257, at 0x80b08b2e in the kernelcache). Returns false for any other command.
+ * Taken for a frame, the list lost all of them, and the driver reset the chip ("BCMWLAN Cmdr Pending Stall").
+ *
+ * Its counterpart for reads (0x55555555) asks for two frames, 16 KiB apart, then a status. The card fills the whole
+ * buffer with one frame and zeros, which says just that: one frame, no second one, no error.
+ */
+static bool sdio_send_batch(S5L8930SDIOState *s, uint16_t cmd, uint32_t arg, uint32_t blksize, uint32_t blkcount,
+                            const uint32_t *sg, uint32_t nseg, uint32_t *resp)
+{
+    uint32_t size = blksize * blkcount, filled = 0;
+    g_autofree uint8_t *buf = NULL;
+
+    if ((cmd & 0x3f) != CMD53 || !(arg & CMD53_WRITE) || !(arg & CMD53_BLOCKS) || !nseg || size > SDHC_FIFO_MAX ||
+        address_space_ldl_le(&address_space_memory, sg[0], MEMTXATTRS_UNSPECIFIED, NULL) != BATCH_MAGIC) {
+        return false;
+    }
+    buf = g_malloc0(size);
+    for (uint32_t i = 0; i < nseg && filled < size; i++) {
+        uint32_t n = MIN(sg[2 * i + 1], size - filled);
+
+        address_space_read(&address_space_memory, sg[2 * i], MEMTXATTRS_UNSPECIFIED, buf + filled, n);
+        filled += n;
+    }
+    for (uint32_t entry = 4, at = blksize; entry + 4 <= blksize; entry += 4) {
+        uint32_t blocks = ldl_le_p(buf + entry);
+
+        if (!blocks || blocks > (size - at) / blksize) {
+            break;
+        }
+        *resp = ipod_touch_sdio_command_buf(s->card, cmd, (arg & ~CMD53_COUNT) | blocks, blksize, blocks, buf + at);
+        at += blocks * blksize;
+    }
+    return true;
+}
+
 void s5l8930_sdio_iop_command(DeviceState *dev, uint8_t *cmd)
 {
     S5L8930SDIOState *s = S5L8930_SDIO(dev);
@@ -320,6 +365,9 @@ void s5l8930_sdio_iop_command(DeviceState *dev, uint8_t *cmd)
     case OP_DMA_COMMAND: {
         uint32_t nseg = MIN(ldl_le_p(cmd + CMD7_NSEG), CMD7_MAX_SEGS);
         uint32_t sg[2 * CMD7_MAX_SEGS];
+        uint16_t sdcmd = lduw_le_p(cmd + CMD7_CMD);
+        uint32_t arg = ldl_le_p(cmd + CMD7_ARG);
+        uint32_t blksize = lduw_le_p(cmd + CMD7_BLKSIZE), blkcount = lduw_le_p(cmd + CMD7_BLKCOUNT);
 
         for (unsigned i = 0; i < 2 * nseg; i++) {
             sg[i] = ldl_le_p(cmd + CMD7_SEGS + 4 * i);
@@ -329,11 +377,9 @@ void s5l8930_sdio_iop_command(DeviceState *dev, uint8_t *cmd)
                 }
             }
         }
-        resp = ipod_touch_sdio_command(s->card, lduw_le_p(cmd + CMD7_CMD),
-                                       ldl_le_p(cmd + CMD7_ARG),
-                                       lduw_le_p(cmd + CMD7_BLKSIZE),
-                                       lduw_le_p(cmd + CMD7_BLKCOUNT),
-                                       sg, nseg);
+        if (!sdio_send_batch(s, sdcmd, arg, blksize, blkcount, sg, nseg, &resp)) {
+            resp = ipod_touch_sdio_command(s->card, sdcmd, arg, blksize, blkcount, sg, nseg);
+        }
         break;
     }
     default:

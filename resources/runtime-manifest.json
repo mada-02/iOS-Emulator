@@ -5,8 +5,8 @@
   "files": [
     {
       "file": "libqemu-arm.dll",
-      "bytes": 64719871,
-      "sha256": "8cb3b6af8c4cbf888337d46b5a286c24f2e5cff338d69b1facbef001a2f48294",
+      "bytes": 64729118,
+      "sha256": "1ff77af127c4632507af9e5d1a4142451c4afa2da7412b8dcb24275bb255d125",
       "imports": [
         "avcodec-63.dll",
         "avutil-61.dll",

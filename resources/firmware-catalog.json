@@ -12627,7 +12627,7 @@
   "version": "6.1.3",
   "build": "10B329",
   "released": "2013-03-13",
-  "status": "coming_soon",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS6.1/091-2633.20130319.Xd54r/iPad2,4_6.1.3_10B329_Restore.ipsw", "sha1": "120e8ffec8a8564728704c06b93d06c3a4e94d23", "bytes": 832493873},
   "keys": {
    "rootfs": {"file": "048-2467-005.dmg", "key": "abb477fbd98ef8547b3d8e8e5669a5532e234b2bc4332e88ea987b1546b01eaef20f9dcb"},
@@ -12660,7 +12660,7 @@
   "version": "7.1.2",
   "build": "11D257",
   "released": "2014-06-30",
-  "status": "coming_soon",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS7.1/031-4815.20140627.HSkri/iPad2,4_7.1.2_11D257_Restore.ipsw", "sha1": "3dd0d360170af240c8d460f5ef62f5adf68ba54d", "bytes": 1112955293},
   "keys": {
    "rootfs": {"file": "058-4152-009.dmg", "key": "fcd2949463ed822ef7e9887467f3251049d9395d817ca81c60efd3de160304055c81acfc"},
@@ -12692,7 +12692,7 @@
   "version": "8.4.1",
   "build": "12H321",
   "released": "2015-08-13",
-  "status": "coming_soon",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/ios8.4.1/031-31409-20150812-A5A8B962-3C90-11E5-97D3-C51D3A53DB92/iPad2,4_8.4.1_12H321_Restore.ipsw", "sha1": "dad2592ec799f6b33bc3ceaf283bdaae2a061a2d", "bytes": 1392757473},
   "keys": {
    "rootfs": {"file": "058-23840-023.dmg", "key": "4943f64dd3ff8dda78fb7799169a08f78b3e215b4ecc00fb51d40250d60b18f752517b82"},
@@ -12724,7 +12724,7 @@
   "version": "9.3.5",
   "build": "13G36",
   "released": "2016-08-25",
-  "status": "coming_soon",
+  "status": "experimental",
   "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS9.3.5/031-73989-20160825-088A95A0-6715-11E6-A551-343E34D2D062/iPad2,4_9.3.5_13G36_Restore.ipsw", "sha1": "2cd8e2a54693bfa2d4c8d0010215482205c91009", "bytes": 1418085789},
   "keys": {
    "rootfs": {"file": "058-49142-036.dmg", "key": "8c9b88e8b0971cf62fa23a0d099855a083c8fc9249ae7073a571358d521e68b21be321d1"},

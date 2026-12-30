@@ -77,8 +77,14 @@ typedef struct S5L8940I2CDevice {
 typedef struct S5L8940Board {
     const char *desc;
     uint8_t board_id;                    /* PMGR POWER_ID[23:16] */
+    /*
+     * /product product-id, which iBoot fills from its own code (each board's iBoot holds it). It's the device type
+     * MobileGestalt compares: left zero, 7.x and later find no gyro, and iOS never turns (as ipad1.c says).
+     */
+    uint8_t product_id[20];
     S5L8940I2CDevice i2c[9];             /* in creation order (the snapshot's); the accelerometer before the gyro */
     const char *accel_dt, *gyro_dt;      /* their "orientation" in the DT (ios_dt_mount) */
+    uint16_t gyro_int[2];                /* the gyro's INT1 and INT2 pins, as mt_atn below */
     uint32_t pmu_gpio_levels;            /* the PMU's GPIO inputs that rest high */
     const MTSensorProfile *mt_profile;   /* the sensor the digitizer reports */
     bool touch_landscape;                /* a portrait digitizer under a panel that scans landscape */
@@ -92,6 +98,8 @@ typedef struct S5L8940Board {
 static const S5L8940Board s5l8940_n94 = {
     .desc = "iPhone 4S (N94AP, S5L8940X)",
     .board_id = 0x08,
+    .product_id = { 0xc0, 0x79, 0xcf, 0x0f, 0x89, 0x3f, 0xe5, 0x1f, 0x5f, 0xe7,
+                    0xe1, 0x9c, 0xe5, 0xa2, 0x4f, 0x81, 0xcd, 0x85, 0x4a, 0xeb },
     /*
      * The PMU driver's first read of the D1881 timing out on an unimplemented block was a kernel panic, and with the
      * bus there but empty it retried the read forever. The other parts reuse the A4 boards' models for the same chips
@@ -107,6 +115,7 @@ static const S5L8940Board s5l8940_n94 = {
     },
     .accel_dt = "ff00000000ff00000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .gyro_int = { 0x401, 0x400 },
     .mt_profile = &mt_profile_n94,
     .mt_atn = 0x205,
     .volup = 0x003, .voldown = 0x002, .ringer = 0x004,
@@ -135,6 +144,8 @@ static const S5L8940Board s5l8940_n94 = {
 static const S5L8940Board s5l8940_k93 = {
     .desc = "iPad 2 Wi-Fi (K93AP, S5L8940X)",
     .board_id = 0x04,
+    .product_id = { 0x83, 0x26, 0x39, 0x82, 0x0b, 0x5d, 0x5d, 0x92, 0xa6, 0x84,
+                    0xbd, 0xc1, 0x5a, 0x97, 0x25, 0xc3, 0xe2, 0x9c, 0xc1, 0x3c },
     .i2c = {
         { 0, 0x3c, TYPE_S5L8940_D1946 },     /* pmu,d1946 */
         { 0, 0x4a, TYPE_CS42L63 },
@@ -145,6 +156,7 @@ static const S5L8940Board s5l8940_k93 = {
     },
     .accel_dt = "00010000ff0000000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .gyro_int = { 0x401, 0x201 },
     .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */
     .mt_profile = &mt_profile_k93,
     .touch_landscape = true,
@@ -161,6 +173,8 @@ static const S5L8940Board s5l8940_k93 = {
 static const S5L8940Board s5l8940_k93a = {
     .desc = "iPad 2 Wi-Fi, 2012 (K93AAP, S5L8942X)",
     .board_id = 0x06,
+    .product_id = { 0xaf, 0x2b, 0x49, 0xb0, 0xe7, 0x43, 0xb4, 0x14, 0xec, 0x01,
+                    0x9f, 0x21, 0xdd, 0xb8, 0x27, 0x1a, 0xef, 0x08, 0xcd, 0xad },
     .i2c = {
         { 0, 0x3c, TYPE_S5L8940_D1946 },
         { 0, 0x4a, TYPE_CS42L63 },
@@ -171,6 +185,7 @@ static const S5L8940Board s5l8940_k93a = {
     },
     .accel_dt = "00010000ff0000000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .gyro_int = { 0x401, 0x201 },
     .pmu_gpio_levels = 1 << 0xe,
     .mt_profile = &mt_profile_k93,
     .touch_landscape = true,
@@ -305,6 +320,8 @@ static void s5l8940_cpu_reset(void *opaque)
         exit(1);
     }
     s5l8940_fill_random_seed(data, image_len);
+    a4_dt_edit((uint8_t *)data, image_len, load_pa, bootargs_pa,
+               &(A4DTEdit){ "product", "product-id", s->board->product_id, sizeof(s->board->product_id) });
     if (address_space_write(&address_space_memory, load_pa,
                             MEMTXATTRS_UNSPECIFIED, data, image_len) != MEMTX_OK) {
         error_report("s5l8940: cannot stage kboot bundle at 0x%x", load_pa);
@@ -1026,9 +1043,6 @@ static void s5l8940_init(MachineState *machine)
     for (i = 1; i < S5L8930_CDMA_CHANNELS; i++) {
         sysbus_connect_irq(sbd, i, s5l8940_irq(s, S5L8940_IRQ_CDMA(i)));
     }
-    for (i = 1; i <= 2; i++) {                      /* the memory-to-memory pair (AES) */
-        s5l8940_aic_report_once(s->aic, S5L8940_IRQ_CDMA(i));
-    }
 
     /*
      * The IOP, high-level (hw/arm/s5l8940_iop.c): AppleA5IOP's control block at
@@ -1121,8 +1135,15 @@ static void s5l8940_init(MachineState *machine)
             if (!strcmp(slaves[i].type, TYPE_LIS302DL)) {
                 lis302dl_apply_orientation(s->accel, 1);     /* upright; its init ran before the mount was set */
             }
-            if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D) && s->accel) {
-                s5l8930_l3g_set_accel(DEVICE(slave), s->accel);
+            if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D)) {
+                /* Pin levels, not inverted. Unwired, iOS slowed to a crawl once it knew it had a gyro (product_id). */
+                for (int n = 0; n < 2; n++) {
+                    qdev_connect_gpio_out(DEVICE(slave), n,
+                                          qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->gyro_int[n])));
+                }
+                if (s->accel) {
+                    s5l8930_l3g_set_accel(DEVICE(slave), s->accel);
+                }
             }
             if (object_dynamic_cast(OBJECT(slave), TYPE_S5L8940_PMU)) {
                 s->pmu = OBJECT(slave);

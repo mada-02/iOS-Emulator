@@ -120,13 +120,14 @@ With the web proxy off, bytes pass through untouched and iOS talks to websites i
 `http` sites and Cydia's repositories work. The proxy never connects to your own computer or local
 network.
 
-### The iPhone 4S (experimental)
+### The iPhone 4S and iPad 2 (experimental)
 
-The iPhone 4S is the first device here with Apple's A5 chip, and it's marked **Experimental**. iOS 5.0,
+The iPhone 4S and the iPad 2 have Apple's A5 chip, and they're marked **Experimental**. On the iPhone 4S, iOS 5.0,
 5.1.1, 6.1.3, 7.0, 7.1.2, 8.4.1 and 9.3.6 have been checked to start, and save states work. Internet works on
 all of them but 7.0, where it's untried. The other versions are listed but untried. Jailbreaking is checked on
 6.1.3, 7.1.2, 8.4.1 and 9.3.6, without Substrate (so no tweaks) from iOS 7 on. iOS 9.3.6 is slow, and its first
-starts take several minutes each. The details are in [notes/iphone-4s](notes/iphone-4s/README.md).
+starts take several minutes each. The iPad 2 (Wi-Fi, 2011 and 2012) has 6.1.3, 7.1.2, 8.4.1 and 9.3.5, all checked.
+The details are in [notes/iphone-4s](notes/iphone-4s/README.md) and [notes/other-a5](notes/other-a5/README.md).
 
 ## Building and running
 

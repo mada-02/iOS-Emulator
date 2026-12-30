@@ -106,8 +106,6 @@
 #define TYPE_S5L8940_AIC "s5l8940.aic"
 /* Raise a software vector from outside the AP: the HLE IOP's answer line. */
 void s5l8940_aic_sw_set(DeviceState *dev, unsigned vector);
-/* Report a vector once per assertion of its line (s5l8940_aic.c says which need it, and why). */
-void s5l8940_aic_report_once(DeviceState *dev, unsigned vector);
 /*
  * IOP (hw/arm/s5l8940_iop.c): the A5 IOP's host-visible surface, high-level: MMIO 0 = the
  * control block (S5L8940_IOP_SIZE at S5L8940_IOP_BASE); link "aic"; GPIO in "doorbell" (from
