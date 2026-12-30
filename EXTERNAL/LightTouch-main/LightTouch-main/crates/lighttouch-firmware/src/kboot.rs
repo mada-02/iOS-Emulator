@@ -212,6 +212,8 @@ pub struct Board {
     pub dram: u32,
     /// Where DRAM starts (PHYS_BASE on the A4s, 0x80000000 on the A5): the kernel loads there, VA == PA - its base.
     pub phys_base: u32,
+    /// The DT node of the Wi-Fi chip, which gets its MAC.
+    pub wifi_node: &'static str,
     /// A radio board (N90) keeps its baseband node; the machine's `baseband` property unmatches it at boot.
     pub radio: bool,
     /// The machine answers the Bluetooth HCI on the UART the DT hangs the board's bluetooth node off (qemu-ios bt_uart),
@@ -257,6 +259,7 @@ impl Board {
             model_number,
             dram: DRAM_SIZE,
             phys_base: PHYS_BASE,
+            wifi_node: "arm-io/sdio",
             radio: false,
             bluetooth_hci: false,
             platform_name: "s5l8930x",
@@ -319,19 +322,28 @@ impl Board {
         Board { bluetooth_hci: true, platform_name: "s5l8922x", chip_id: 0x8922, ..Board::base(320, 480, 0, 1, 0x02, "MC008") }
     }
 
-    /// iPhone 4S (S5L8940X, the A5): -M iPhone-4S, model MD234, 512 MiB at 0x80000000 (iPhonEmu's kboot.py N94AP).
-    /// Its baseband node stays matched, as iPhonEmu boots it: with no modem behind the HSIC port it times out cleanly.
-    pub fn n94() -> Board {
+    /// The S5L8940X (A5) boards: 512 MiB at 0x80000000 (iPhonEmu's kboot.py N94AP).
+    fn a5(board: Board) -> Board {
         Board {
             dram: 0x2000_0000,
             phys_base: A5_PHYS_BASE,
-            radio: true,
             platform_name: "s5l8940x",
             chip_id: 0x8940,
             clocks: a5_clocks(),
             chip_revision: 0x10,
-            ..Board::base(640, 960, 0, 2, 0x08, "MD234")
+            ..board
         }
+    }
+
+    /// iPhone 4S: -M iPhone-4S, model MD234, its Wi-Fi behind the USB host. Its baseband node stays matched, as iPhonEmu
+    /// boots it: with no modem behind the HSIC port it times out cleanly.
+    pub fn n94() -> Board {
+        Board { radio: true, wifi_node: "usb-ehci/wlan", ..Board::a5(Board::base(640, 960, 0, 2, 0x08, "MD234")) }
+    }
+
+    /// iPad 2 with Wi-Fi: -M iPad-2, model MC769, the iPad 1's kind of panel (mounted landscape).
+    pub fn k93() -> Board {
+        Board { dot_pitch: Some(132), ..Board::a5(Board::base(1024, 768, 270, 1, 0x04, "MC769")) }
     }
 
     /// The A5 (S5L8940X): its own clocks, the NAND a PPN store, the NVRAM on it, no NOR.
@@ -343,6 +355,7 @@ impl Board {
     pub fn for_board(board: &str) -> Board {
         match board {
             "n94ap" => Board::n94(),
+            "k93ap" => Board::k93(),
             "n81ap" => Board::n81(),
             "n90ap" => Board::n90(),
             "n88ap" => Board::n88(),
@@ -362,14 +375,7 @@ impl Board {
             .value("", "compatible")
             .map(|v| String::from_utf8_lossy(&v[..v.iter().position(|&c| c == 0).unwrap_or(v.len())]).into_owned())
             .unwrap_or_default();
-        match first.as_str() {
-            "N81AP" => Board::n81(),
-            "N90AP" => Board::n90(),
-            "N88AP" => Board::n88(),
-            "N18AP" => Board::n18(),
-            "N94AP" => Board::n94(),
-            _ => Board::k48(),
-        }
+        Board::for_board(&first.to_lowercase())
     }
 
     pub fn mem_size(&self) -> u32 {
@@ -584,13 +590,8 @@ fn identity_dt(id: &UnitIdentity, board: &Board) -> Result<(Props, Props, Vec<(&
         ("unique-chip-id", Value::Words(vec![(ecid & 0xFFFF_FFFF) as u32, (ecid >> 32) as u32])),
         ("die-id", Value::Words(die_words)),
     ];
-    // Wi-Fi is on the SDIO bus, or behind the A5's USB host. Bluetooth hangs off whichever UART the board wires it to
-    // (K48 uart3, N81 uart1). fill_dt finds both.
-    Ok((root, chosen, vec![(wifi_node(board), mac(&need("wifi-mac")?)?), ("bluetooth", mac(&need("bt-mac")?)?)]))
-}
-
-fn wifi_node(board: &Board) -> &'static str {
-    if board.is_a5() { "usb-ehci/wlan" } else { "arm-io/sdio" }
+    // Bluetooth hangs off whichever UART the board wires it to (K48 uart3, N81 uart1). fill_dt finds both nodes.
+    Ok((root, chosen, vec![(board.wifi_node, mac(&need("wifi-mac")?)?), ("bluetooth", mac(&need("bt-mac")?)?)]))
 }
 
 /// An empty NVRAM image as IODTNVRAM parses it (ipad1_kboot.nvram_image): CHRP partitions, a 2 KiB "common" (0x70),
@@ -619,11 +620,11 @@ pub fn nvram_image(size: usize) -> Vec<u8> {
     out
 }
 
-/// What a board other than the A4s adds to a boot (the A5, iPhone 4S): its store's geometry for the NAND nodes,
+/// What a board other than the A4s adds to a boot (the A5's): its store's geometry for the NAND nodes,
 /// how many cores the kernel sees, and nodes to hide (hardware the engine lacks).
 #[derive(Debug, Clone, Default)]
 pub struct Extra {
-    pub ppn: Option<crate::n94nand::Geometry>,
+    pub ppn: Option<crate::a5nand::Geometry>,
     /// 1: cpu1 unmatched and "cpus=1" in the boot-args (AppleARMPE counts every child of /cpus, and only the
     /// boot-arg lowers that); 0 or 2: both.
     pub cpus: u32,
@@ -677,7 +678,7 @@ fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &Un
         dt.set("product", "product-id", Value::Bytes(id.to_vec()))?;
     }
     // iBoot-1940 also copies syscfg's MACs to /chosen; 7.x's MobileGestalt reads them there (and hashes them into the UDID).
-    for (k, node) in [("mac-address-wifi0", wifi_node(&board)), ("mac-address-bluetooth0", "bluetooth")] {
+    for (k, node) in [("mac-address-wifi0", board.wifi_node), ("mac-address-bluetooth0", "bluetooth")] {
         if dt.has("chosen", k)
             && let Some((_, mac)) = macs.iter().find(|(n, _)| *n == node)
         {
@@ -790,7 +791,7 @@ fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &Un
     for node in NAND_NODES {
         let Some(props) = dt.props.get(node).cloned() else { continue };
         if let Some(g) = &extra.ppn {
-            // the A5's PPN store (n94nand): the kernel and the page store read the same geometry
+            // the A5's PPN store (a5nand): the kernel and the page store read the same geometry
             for (k, v) in g.dt_props() {
                 if props.contains_key(k) {
                     dt.set(node, k, Value::Bytes(v))?;

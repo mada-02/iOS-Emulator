@@ -1,5 +1,5 @@
 /*
- * Apple S5L8940X ("A5") SoC, as used by the iPhone 4S (N94AP) machine.
+ * Apple S5L8940X ("A5") SoC, as used by the iPhone 4S and iPad 2 (hw/arm/s5l8940.c).
  *
  * Addresses: 10B329 N94AP device tree (arm-io maps child offsets at
  * 0x30000000; docs/n94/iomap.tsv has every block). The A5 keeps the A4's
@@ -13,7 +13,7 @@
 
 /* Memory */
 #define S5L8940_DRAM_BASE        0x80000000
-#define S5L8940_DRAM_SIZE        0x20000000   /* 512 MiB on the N94 */
+#define S5L8940_DRAM_SIZE        0x20000000   /* 512 MiB on every board */
 
 /* Peripheral window: arm-io ranges {0, 0x30000000, 0x10000000} */
 #define S5L8940_PERIPH_BASE      0x30000000
@@ -29,6 +29,7 @@
 #define S5L8940_AIC_SIZE         0x10000
 #define S5L8940_ARMIO_BASE(n)    (0x3fb00000 + (n) * 0x100000)   /* arm-io reg: the fabrics' bus timeout, PIO errors */
 #define S5L8940_DWI_BASE         0x3f700000   /* dwi,s5l8940x: the PMU bucks over a single wire */
+#define S5L8940_SDIO_BASE        0x30000000   /* sdio,s5l8940x: the SDHC, the iPad 2's Wi-Fi (s5l8930_sdio.c) */
 #define S5L8940_GPIO_BASE        0x3fa00000   /* gpio,s5l8940x: 28 ports, 8 interrupt groups */
 #define S5L8940_GPIO_SIZE        0x1000
 #define S5L8940_GPIO_PORTS       0x1c
@@ -66,6 +67,7 @@
 #define S5L8940_JPEG_BASE        0x38200000
 #define S5L8940_I2S_SWITCH_BASE  0x3fa01000   /* i2s-switch, 0x1000 */
 #define S5L8940_IRQ_JPEG         118
+#define S5L8940_IRQ_SDIO         39
 #define S5L8940_DART_RT_BASE     0x3a400000   /* dart-rt: mapper-isp */
 #define S5L8940_IRQ_TVOUT        40
 #define S5L8940_IRQ_DSIM         41
@@ -91,9 +93,6 @@
 /* GPIO inputs (DT interrupts: the flat pin number) */
 #define S5L8940_GPIO_BTN_MENU    0x00         /* buttons: function-button_menu */
 #define S5L8940_GPIO_BTN_HOLD    0x01
-#define S5L8940_GPIO_BTN_VOLDOWN 0x02         /* the A4 boards have volup here */
-#define S5L8940_GPIO_BTN_VOLUP   0x03
-#define S5L8940_GPIO_BTN_RINGER  0x04
 #define S5L8940_GPIO_PMU_IRQ     0x0d
 #define S5L8940_GPIO_MT_ATN      0x15         /* spi1/multi-touch interrupts {0x15, 0} */
 #define S5L8940_AIC_NUM_IRQS     192          /* AIC_INFO[9:0]; the IPI vectors follow at 0xc0.. */
@@ -134,10 +133,15 @@ bool s5l8940_iop_io_failed(void);
 
 /* I2C controller (hw/arm/s5l8940_i2c.c): MMIO 0 (0x1000), sysbus IRQ 0, child bus "i2c". */
 #define TYPE_S5L8940_I2C "s5l8940.i2c"
-/* Dialog D1881 PMU on i2c0 at 0x74 (hw/arm/s5l8940_d1881.c): a register file for now. */
-#define TYPE_S5L8940_D1881 "s5l8940.d1881"
+/*
+ * The Dialog PMU on i2c0 (hw/arm/s5l8940_pmu.c), one of the two parts below. GPIO out 0 is its interrupt, outs "gpio" its
+ * GPIOs, ins "button" 0 and 1 Home and power; "vbat-mv" and "gpio-levels" set what it measures.
+ */
+#define TYPE_S5L8940_PMU "s5l8940.pmu"
+#define TYPE_S5L8940_D1881 "s5l8940.d1881"   /* iPhone 4S, at 0x74 */
+#define TYPE_S5L8940_D1946 "s5l8940.d1946"   /* iPad 2, at 0x3c */
 /* The guest powered itself off (its standby write, or a halt with the cable in): qemu_ios_ui's latch. */
-bool s5l8940_d1881_guest_shutdown_confirmed(void);
+bool s5l8940_pmu_guest_shutdown_confirmed(void);
 #define S5L8940_AIC_MAX_CPUS     4
 #define S5L8940_AIC_IRQ(c)       (c)
 #define S5L8940_AIC_FIQ(c)       (S5L8940_AIC_MAX_CPUS + (c))

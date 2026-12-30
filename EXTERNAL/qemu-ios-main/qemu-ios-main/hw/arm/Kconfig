@@ -711,9 +711,9 @@ config IPAD1
     select EXYNOS4
     select IOS_BASEBAND
 
-# iPhone 4S (S5L8940X): the A5 board and its interrupt controller; the
+# The A5 boards (S5L8940X: iPhone 4S, iPad 2) and their own blocks; the
 # PMGR, GPIO and UART models are the A4's.
-config N94
+config S5L8940
     bool
     select IPAD1
     select PL310

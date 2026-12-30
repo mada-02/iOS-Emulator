@@ -140,6 +140,25 @@ const MTSensorProfile mt_profile_n94 = {
     .frame_y0 = -215, .frame_height = 7360,
 };
 
+/*
+ * iPad 2 (K93, K94, K95): the iPad 1's Z2 sensor again (multi-touch,k94 -> AppleMultitouchZ2SPI), whose personality
+ * merges "Z2F13,2" from the system volume's K93.mtprops (10B329: version 0x0158). Same glass, so the surface is
+ * mt_profile_k48's, and so was the frame, until eleven taps on a Safari page that writes down clientX and clientY (6.1.3)
+ * put x on its aim and y 12 points high.
+ */
+const MTSensorProfile mt_profile_k93 = {
+    .family_id = 0x13,
+    .rows = 40, .cols = 50,
+    .bcd_version = 0x158,
+    .surface_width = 14745, .surface_height = 19660,
+    .region_desc = { 0x01, 0x01, 0x00, 0x28, 0x01, 0x00, 0x1e, 0x00 },
+    .region_desc_len = 8,
+    .region_param = { 0x00, 0x00, 0x09, 0x00, 0x64, 0x02 },
+    .region_param_len = 6,
+    .frame_x0 = -72, .frame_width = 14566,
+    .frame_y0 = -216, .frame_height = 19494,
+};
+
 static void prepare_interface_version_response(IPodTouchMultitouchState *s) {
     memset(s->out_buffer + 1, 0, 15);
 

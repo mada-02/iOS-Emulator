@@ -40,6 +40,8 @@ pub struct Options {
     pub web_proxy: bool,
     /// A journaled data volume: data_journal, else entry::journaled_data (unjournaled before 3.2).
     pub data_journal: bool,
+    /// The data volume's allocation block, at least a sector of its disk: 4096, but on an iPad 2.
+    pub data_block: u64,
     /// The one-shot clean halt the seal step needs (always on for a prepared device).
     pub seal: bool,
     /// The GL fixture job (test devices only: recipe option gl_test, never set in the catalog).
@@ -75,6 +77,7 @@ impl Default for Options {
             appsync: false,
             web_proxy: true,
             data_journal: true,
+            data_block: 4096,
             seal: true,
             gl_test: false,
             bluetooth: false,
@@ -547,7 +550,7 @@ pub fn build_k48(
 
     log(&format!("data volume ({} MB, sparse) seeded from /private/var", data_bytes / 1_000_000));
     let _ = std::fs::remove_file(&data);
-    Editor::format(&data, data_bytes, "Data", o.data_journal, now)?;
+    Editor::format_blocks(&data, data_bytes, o.data_block, "Data", o.data_journal, now)?;
     let mut dv = Editor::open(&data)?;
     dv.now = now;
     {

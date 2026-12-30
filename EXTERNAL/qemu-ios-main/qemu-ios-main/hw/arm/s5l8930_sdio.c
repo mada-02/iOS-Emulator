@@ -110,6 +110,7 @@ struct S5L8930SDIOState {
     MemoryRegion iomem;
     qemu_irq irq;
     IPodTouchSDIOState *card;
+    uint32_t dram_base;                 /* "dram-base": where the IOP's DRAM window (0xc0000000) lies for the AP */
     uint8_t regs[SDHC_SIZE];
     /* A CMD53's data in flight at the buffer data port: len bytes, pos done. */
     uint8_t *fifo;
@@ -323,7 +324,9 @@ void s5l8930_sdio_iop_command(DeviceState *dev, uint8_t *cmd)
         for (unsigned i = 0; i < 2 * nseg; i++) {
             sg[i] = ldl_le_p(cmd + CMD7_SEGS + 4 * i);
             if (!(i & 1)) {
-                sg[i] = s5l8930_iop_pa(sg[i]);   /* iOS 4.3+ passes IOP-window addresses */
+                if (sg[i] >= 0xc0000000 && sg[i] < 0xe0000000) {
+                    sg[i] += s->dram_base - 0xc0000000;   /* iOS 4.3+ passes IOP-window addresses */
+                }
             }
         }
         resp = ipod_touch_sdio_command(s->card, lduw_le_p(cmd + CMD7_CMD),
@@ -394,6 +397,7 @@ static const VMStateDescription vmstate_s5l8930_sdio = {
 static const Property s5l8930_sdio_props[] = {
     DEFINE_PROP_LINK("card", S5L8930SDIOState, card, TYPE_IPOD_TOUCH_SDIO,
                      IPodTouchSDIOState *),
+    DEFINE_PROP_UINT32("dram-base", S5L8930SDIOState, dram_base, S5L8930_DRAM_BASE),
 };
 
 static void s5l8930_sdio_class_init(ObjectClass *klass, const void *data)

@@ -1460,7 +1460,12 @@ impl Editor {
     /// A new, empty HFSX volume (case-sensitive; journaled with the journal left for the device's kernel to
     /// initialize, as newfs_hfs -J leaves one) in a sparse file of `size` bytes, rounded down to 4 KiB.
     pub fn format(image: &Path, size: u64, name: &str, journaled: bool, now: i64) -> Result<()> {
-        let block_size: u64 = 4096;
+        Self::format_blocks(image, size, 4096, name, journaled, now)
+    }
+
+    /// `format` with allocation blocks of `block_size` bytes. The kernel mounts none smaller than the disk's sectors, and
+    /// reads no B-tree node smaller than one either.
+    pub fn format_blocks(image: &Path, size: u64, block_size: u64, name: &str, journaled: bool, now: i64) -> Result<()> {
         let total = size / block_size;
         let file_name = image.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if total <= 64 {
@@ -1534,7 +1539,7 @@ impl Editor {
             posio::write_all_at(&file, &node, fork.extents[0].start as u64 * block_size)
                 .map_err(|_| crate::internal!("write {file_name}"))
         };
-        empty_tree(&extents, 4096, 10, 0, 0x2)?;
+        empty_tree(&extents, block_size as usize, 10, 0, 0x2)?;
         empty_tree(&catalog, 8192, 516, 0xBC, 0x6)?;
         empty_tree(&attributes, 8192, 266, 0, 0x6)?;
         vh[112..192].copy_from_slice(&allocation.record());

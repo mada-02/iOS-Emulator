@@ -816,8 +816,11 @@ static void backplane_store(IPodTouchSDIOState *s, uint32_t sb_addr,
     uint32_t off = sb_addr - s->chip.sdiod_base;
 
     if (in_core && off == SDPCM_INTSTATUS && len >= 4) {
-        /* Write one to clear. */
-        uint32_t clear = ldl_le_p(buf);
+        /*
+         * Write one to clear, but a frame still waiting keeps its bit: on two cores (the A5) one clears what it
+         * read while the other's command queues the reply, which nobody would then come for.
+         */
+        uint32_t clear = ldl_le_p(buf) & ~(g_queue_is_empty(s->rx_fifo) ? 0 : I_HMB_FRAME_IND);
         sdpcm_reg_write(s, SDPCM_INTSTATUS,
                         sdpcm_reg_read(s, SDPCM_INTSTATUS) & ~clear);
         return;

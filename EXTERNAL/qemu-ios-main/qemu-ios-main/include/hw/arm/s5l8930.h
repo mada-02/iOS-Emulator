@@ -326,7 +326,7 @@ void s5l8930_cdma_sink_done(DeviceState *dev, uint32_t fifo_base, uint32_t size)
  * sets the device rate. 44.1 kHz until the kernel has programmed either.
  */
 #define S5L8930_NCO_BCLK(n)      (S5L8930_PMGR_BASE + 0x104 + 0x10 * (n))
-/* NCO 0's word as the board has it: S5L8930_NCO_BCLK(0), or the A5's 0x3f100114 (n94.c sets it). */
+/* NCO 0's word as the board has it: S5L8930_NCO_BCLK(0), or the A5's 0x3f100114 (s5l8940.c sets it). */
 extern hwaddr s5l8930_nco_bclk0;
 unsigned s5l8930_i2s_rate(unsigned port);
 /* The same, with the port's output voice set to it while TX runs: a CDMA chain's start. */

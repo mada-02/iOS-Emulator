@@ -1,37 +1,63 @@
 # The other A5 devices: what each one needs
 
-The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too). This is the plan for
-the rest. Nothing below is built yet. The facts come from Apple's own device trees (iOS 6.1.3, build 10B329, the same for every
-board), compared with the 4S's on 2026-12-29. What is a guess says so.
+The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too), and so does the iPad 2 Wi-Fi on
+6.1.3. This is what was learnt from it, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
+10B329, the same for every board), compared with the 4S's on 2026-12-29. What is a guess says so.
 
-## Start here (decided with the user, 2026-12-30)
+## Where it stands (2026-12-30): the iPad 2 Wi-Fi on 6.1.3
 
-- **Take the iPad 2 Wi-Fi (iPad2,1, k93ap) on iOS 6.1.3 (10B329) next.** Not started: no code has changed yet.
-- **Draw the iPod touch 5 and iPad mini** in the style of the pictures in `resources/skins/` (the rules for them are in CLAUDE.md, "Device
-  pictures"). They can wait for those devices; the iPad 2 starts on `ipad.svg`.
-- 9.3.6's frame rate on the 4S is good enough for now. Don't go back to it.
+Checked on `-M iPad-2` (iPad2,1, k93ap, 10B329): it prepares (about 2 minutes), reaches the lock screen in 45 s, unlocks, turns, takes taps within
+2 points of their aim (`touch.py`), has the Home and volume buttons, typing, Wi-Fi (a web page in Safari), USB (`info`, files), restores
+snapshots, starts again and shuts down cleanly. `health.py` shows SpringBoard, backboardd, mediaserverd and wifid running.
+Jailbroken it has all the 4S has on 6.1.3: Cydia, Substrate loaded in SpringBoard, a writable root and AFC2. (Cydia's repositories weren't tried.)
 
-First steps, each one checked before the next:
+**The crash seen with it (2026-12-30, solved):** clicking the iPad 2 in Add Device closed the app at once (`0xc0000409` in Windows' Application log, nothing
+in `app.log`). The exe in `build\Release` was older than the catalog: `build.sh install` puts new resources beside a built exe, and the version page
+asked the old one's `NeedsBootrom` about a board it didn't know, which throws inside the window's frame. Rebuilding the app is the cure, so
+**after `build.sh install`, rebuild Release too.** To check: `IOS_EMULATOR_UI_PAGE=add` with `IOS_EMULATOR_UI_PRODUCT=iPad2,1` and a `UI_SHOT` exits 0.
+Still open: a board the app doesn't know should be left out of the grid (`Catalog()` in `firmware.cpp`) instead of ending the app. No crash of the
+iPad 2 itself, or of its worker, has been seen.
 
-1. **Get the firmware and its kernel.** Add `k93ap-10B329` to `resources/firmware-catalog.json`, shaped as `n94ap-10B329`: the address, size and
-   SHA-1 from api.ipsw.me, the keys from The Apple Wiki (page `Keys:BrightonMaps 10B329 (iPad2,1)`; `key_pages` in `a5fw.py` reads it).
-   Then `get-ipsw.ps1`, and decrypt it into `a5-work\dec\` under a name of its own: `dec\10B329` is the 4S's.
-2. **Read the kernel** for the three unknowns: `AppleD1946PMU`'s registers, the Wi-Fi module's string, and the A5's SDIO commands
-   (`kern.py`, `kfn.py`, `strs.py`).
-3. **Engine:** turn `n94.c` into a table of boards with the 4S as its only row, then check the 4S still works (`health.py 614 app<n> booted`,
-   and a real boot). A new engine refuses old snapshots, so make new ones (`homesnap.ps1`).
-4. **Add the iPad's row** and the D1946, then firmwarekit's `kboot::Board` and recipe, and boot the install ramdisk until `it_install: done`.
-5. **Start iOS** to the lock screen, then touch, buttons and rotation, and Wi-Fi last: nothing else waits for it.
-6. **The app** (grid, name, picture, "Experimental"), a second boot, a clean shutdown, Wi-Fi, and the 4S again.
+**Next, in this order:**
 
-The 4S was all right on 2026-12-29 (6.1.3, 7.1.2, 8.4.1 and 9.3.6, engine and firmwarekit as committed; test app `app28`), so anything that
-breaks there from now on is new. Its known fault: 9.3.6's `mediaserverd` keeps crashing.
+0. The small fix just above.
+
+1. **The iPad 2's other versions:** 7.1.2, 8.4.1 and 9.3.5. `a5fw.py entry iPad2,1 <build>...` writes their catalog entries. Look out for what depends
+   on the 8 KiB sectors (below), and measure the taps again: the frame was fitted on 6.1.3 only.
+2. **iPad2,4,** the S5L8942 (below).
+3. The iPod touch 5 and iPad mini, which also need **pictures drawn** in the style of `resources/skins/` (the rules are in CLAUDE.md,
+   "Device pictures"). The iPad 2 wears `ipad.svg`; one of its own (thinner bezel edge, same screen) can wait.
+
+9.3.6's frame rate on the 4S is good enough for now (the user's call). Its known fault: 9.3.6's `mediaserverd` keeps crashing.
+
+Not checked on the iPad 2: sound, long sleeps, the window's landscape button (`--run`'s motion works), installing an app, and the compass, whose DT mount (`100 ff 10000`) the AK8975 model ignores.
+
+## What the iPad 2 taught
+
+- **Its FTL is another one.** Apple's DT has `ppn-ftl-ver` 1 on the iPad2,1 to 2,3 and 2 on every other A5, so firmwarekit no longer writes it. 1 is
+  ApplePPNFTL (VFL and yaFTL), whose **logical page is the whole 8 KiB page** (it asserts `lbas_per_page == 1`), so the disk has 8 KiB sectors, as the
+  8 KiB allocation blocks of Apple's own system volume say. With 4 KiB ones its context pages lost their second half:
+  `[PPNVFL:ERR] validate_mapping[1006] = 0`, then `WMR_Initial_Format failed 0x40000006`. `Geometry::logical_page` now carries it to the store,
+  the markers, the install table (`ITINST03` has the block size), the seed volume (`Editor::format_blocks`: no allocation block or B-tree
+  node smaller than a sector) and `newfs_hfs`. The FMI's AES takes any unit that divides a page
+  (which one the kernel asks for here wasn't looked at; files read back right after a restart).
+- **The D1946** is a D1881 with 9 event registers in place of 7 and everything after them moved, a page register (0x1e), its GPIOs' input
+  levels at 0x0c, and its restart at 0x80: `s5l8940_pmu.c` has both layouts. GPIO 0xe is the cover's magnet: high is open.
+- **The SDIO messages are the A4's**, byte for byte, so `s5l8930_sdio.c` serves both. The chip is a BCM4329 C0, "K94 Second" (`s=C0`, `P=K94`).
+- **A lost interrupt only two cores can lose:** one core cleared the dongle's IntStatus while the other's command queued the reply, so nobody read
+  it and the command timed out seconds later. The bit now stays while a frame waits (`backplane_store`, `ipod_touch_sdio.c`).
+- **The accelerometer** has to be told "upright" again once its mount is known, or the UI starts sideways.
+- Filter a boot log for `PPNVFL` as well as `NAND`: the FTL's errors don't all say NAND. `xr.py` is quick now.
+
+Test devices: 210 (iPad 2, 6.1.3, with a `home` snapshot for `app33`), 211 (the same, jailbroken), 620 (4S, 6.1.3, prepared with today's
+firmwarekit). `app33`/`res33` is the current build; `app30` to `app32` can go.
+
 ## The devices
 
 | Device | Board | Chip | Screen | iOS | Wi-Fi | PMU | Extra |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | iPhone 4S (done) | n94ap | S5L8940 | 640x960 | 5.0 to 9.3.6 | USB, BCM4330 | D1881 | |
-| **iPad2,1** iPad 2 Wi-Fi | k93ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | **SDIO** | D1946 | |
+| **iPad2,1** iPad 2 Wi-Fi (6.1.3 done) | k93ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | **SDIO** | D1946 | |
 | iPad2,2 iPad 2 GSM | k94ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | SDIO | D1946 | modem, GPS |
 | iPad2,3 iPad 2 CDMA | k95ap | S5L8940 | 1024x768 | 4.3 to 9.3.6 | SDIO | D1946 | modem, GPS |
 | **iPad2,4** iPad 2 (2012) | k93aap | **S5L8942** | 1024x768 | 5.1 to 9.3.5 | SDIO | D1946 | |
@@ -47,7 +73,7 @@ The Apple Wiki has the keys for every public release from 5.0 on, for all eight 
 
 ## The order to take them
 
-1. **iPad2,1, on 6.1.3.** The 4S's exact chip, so only board parts change. No modem.
+1. **iPad2,1.** The 4S's exact chip, so only board parts change. No modem. 6.1.3 is done.
 2. **iPad2,4.** The iPad2,1 with the S5L8942: it shows what the newer chip changes, and nothing else.
 3. **iPod5,1**, then **iPad2,5.** The S5L8942 is known by then; what is left is the BCM4334 and the audio parts.
 4. The modem models, which should be their Wi-Fi siblings with the modem's nodes left unanswered, as on the 4S.
@@ -62,21 +88,8 @@ and interrupts, the battery gauge (bq27540 on uart5; the iPod has none), and Hom
 
 ### 1. iPad2,1 (k93ap)
 
-- **PMU:** a D1946 at i2c0 `0x3c` (the 4S: a D1881 at `0x74`). Not modelled. Start from `s5l8940_d1881.c`; its registers have to be
-  read out of `AppleD1946PMU` in the iPad's kernel (the 4S's kernel doesn't have that driver). The first thing to break: the 4S's
-  kernel panicked with no PMU answering. The kernel's halt, the clock and the wake buttons go through it.
-- **Wi-Fi:** SDIO, `/arm-io/sdio` at `0x30000000`, interrupt `0x27`, reset on the PMU's GPIO 3. The iPad 1's card model
-  (`ipod_touch_sdio.c`, a BCM4329) and `s5l8930_sdio.c` exist; missing is the A5's side: `iop_sdio_command` in `s5l8940_iop.c` is a stub
-  that refuses everything. The A5's commands may have their arguments 8 bytes further on than the A4's, as its NAND's do. The
-  chip's module string is in the iPad's kernel (guess: the BCM4329's family).
-- **Touch:** `multi-touch,k94`, interrupt 0x15 as on the 4S, reset 0x1105. It needs an `MTSensorProfile`: `mt_profile_k48` (the iPad 1's)
-  is the start; take the family and version from the `.mtprops` file on the iPad's system volume, then calibrate with taps.
-- **Panel:** 1024x768, one pixel per point. Check first whether the scan is turned, as the iPad 1's is (`rotation: 270` in
-  `kboot.rs`, `turned` in the app).
-- **Buttons:** volume up 0x701, volume down 0x703, side switch 0x602 (3, 2 and 4 on the 4S); a magnet sensor for the cover on the PMU,
-  (GPIO 0xe), which should read "open" (guess: closed puts the iPad to sleep).
-- **Sensors:** compass i2c1 `0x0e`, gyro i2c2 `0x68`, light i2c2 `0x39`, new mounts (`orientation`); a proximity chip (ad7147, i2c1 `0x2c`)
-  that can stay silent. The codec is the 4S's.
+Done for 6.1.3: see "What the iPad 2 taught". Left out: the proximity chip (ad7147, i2c1 `0x2c`), which stays silent without harm. The GSM and
+CDMA ones (k94ap, k95ap) should be this board with another ID and a modem that doesn't answer.
 
 ### 2. iPad2,4 (k93aap): the S5L8942
 
@@ -99,18 +112,16 @@ and interrupts, the battery gauge (bq27540 on uart5; the iPod has none), and Hom
   battery gauge on uart5, no i2c1, and a taller screen, which the skin and the touch profile need.
 - **iPad mini:** the PMU's interrupt is GPIO 0x13 (0x0d elsewhere), touch's 0x16 (0x15 elsewhere), and Bluetooth is on uart1.
 
-## Where the code assumes the 4S
+## What a new board takes in the code
 
-- **Engine:** `n94.c` is one fixed board. Give it a table of boards, as `ipad1.c` has for the A4s (`{bus, address, type}` per chip, touch
-  profile, pins, Wi-Fi), and register a machine per board. Do this first, with the 4S as its only row and unchanged.
-- **firmwarekit:** `kboot::Board` (a new one per device: screen, `board_id`, model, `chip_id`), `is_a5`, `Board::of` and `for_board`, which
-  **silently fall back to the iPad 1** for a name they don't know; `boot.rs` (`Board::N94` and `n94()`); `create::board_for`; and
-  `N94Board`, which names `Hardware::N94` and `kboot::Board::n94()` directly. Only a phone has an IMEI (`adding_imei`).
+- **Engine:** a row in `s5l8940.c` (`S5L8940Board`: ID, I2C parts, mounts, pins, touch profile, Wi-Fi chip) with its machine type, and one in `ios_devices`
+  (`qemu-ios-ui.c`). An S5L8942 board needs its interrupts, DMA channels and AE2 windows to come from the board too. The PMU's interrupt pin
+  (`0x0d`), the digitizer's (`0x15`) and Wi-Fi's ready pins are still fixed in the code: the iPad mini and iPod touch have others.
+- **firmwarekit:** `kboot::Board` (screen, `board_id`, model, `chip_id`) and `for_board`, which still **falls back to the iPad 1** for a name it doesn't
+  know; `is_a5`, which only knows `s5l8940x`; `boot.rs` (`Board`); `create::board_for`; and `A5Board` (the seed's prefix, the logical page).
   Board IDs: k93 4, k94 6, k95 2, k93a 6, p105 10, p106 12, p107 14, n78 0.
-- **Install helpers:** `it_install` and `it_keybag` were only ever run on the 4S's ramdisks.
-- **App:** `BoardFamily` and `Experimental` (`engine.cpp`), the board names (`library.cpp`), the order in the grid (`firmware.cpp`), and
-  the skins (`skin.cpp`): the iPad 2 can start on `ipad.svg`; the iPod touch 5 and iPad mini need drawings.
-- **Catalog:** one entry per firmware, shaped as the 4S's, with `status: untested` until it has started once.
+- **App:** `BoardFamily` and `Experimental` (`engine.cpp`), the names (`library.cpp`), the grid's order (`firmware.cpp`), the skins (`skin.cpp`).
+- **Catalog:** `a5fw.py entry PRODUCT BUILD...` prints the entries, `status: untested` until each has started once.
 - A new engine means a new `EngineVersion()`: existing save states stop loading, so gather engine changes into few releases.
 
 ## How to know a step is done
@@ -123,7 +134,9 @@ running. Then the 4S again, since the code is shared.
 
 ```
 a5fw.py keys iPad2,1                    which versions have every key
+a5fw.py entry iPad2,1 11D257            a catalog entry, from api.ipsw.me and The Apple Wiki
 a5fw.py dt 10B329 iPad2,1 iPod5,1       their device trees into a5-work\dec\<product>-<build>.dt.bin (the eight 10B329 ones are there)
 cmpdt.py REFERENCE OTHER...             what differs from the 4S's tree (dec\10B329\DeviceTree.bin)
 dt.py TREE [NODE]                       a whole tree, or one node, as text
+touch.py 210 app33 home                 where taps land on an iPad
 ```

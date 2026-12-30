@@ -1,10 +1,10 @@
 /*
- * it_install: the iPhone 4S's installation helper (-M iPhone-4S, hw/arm/n94.c), the guest half of the one
+ * it_install: the A5 boards' installation helper (hw/arm/s5l8940.c), the guest half of the one
  * boot that puts a prepared device on the emulated NAND. Adapted from iPhonEmu
  * (https://github.com/kazin1898/iPhonEmu, GPL-2.0-or-later) for firmwarekit, which prepares the volumes on
  * the host.
  *
- * The 4S kernel only has AppleSwissPPNFTL for its NAND, and the FTL's on-flash layout is its own business,
+ * The kernel's FTL (AppleSwissPPNFTL, ApplePPNFTL on the first iPad 2s) has an on-flash layout of its own,
  * so the host cannot write a volume into the page store offline. Instead firmwarekit boots the IPSW's own
  * restore ramdisk once, with this program as /usr/local/bin/restored_external (the ramdisk's /etc/rc.boot
  * execs it where a real restore hands over to restored). It does what restored's partitioning does, with
@@ -12,7 +12,7 @@
  *
  *   1. reads its table (TABLE_PATH, written by firmwarekit for this device; format below);
  *   2. fills the system partition and a seed partition at the end of the disk with *marker* pages: one
- *      4 KiB page each naming the host file and 4 KiB block that holds its real bytes (the table's magic,
+ *      block each (the disk's sector, 4 or 8 KiB) naming the host file and block that holds its real bytes (the table's magic,
  *      source, block, check). The page store (hw/arm/s5l8940_iop.c) serves such a page from that file, so
  *      the FTL holds the volumes in its own layout while the host keeps the bytes. Source 0 is the system
  *      volume firmwarekit built, source 1 the data volume it built (the seed);
@@ -30,7 +30,7 @@
  * Progress goes to the console as "it_install: ..." lines; the end is "it_install: done", a failure
  * "it_install: FAIL <why>", after which it halts (the preparation reads why in the serial log).
  *
- * Table (little-endian): "ITINST02", u32 marker check, char magic[16], u32 system LBA, u32 system blocks,
+ * Table (little-endian): "ITINST03", u32 marker check, char magic[16], u32 block bytes, u32 system LBA, u32 system blocks,
  * u32 seed blocks, u32 runs, then the runs: {u32 source, u32 first block, u32 count}, the blocks of each
  * source that hold data (a source's block n goes to its partition's block n); then the seed's symbolic links
  * (make_links).
@@ -43,8 +43,8 @@
  */
 #include <stdint.h>
 
-#define BLOCK 4096u
-#define CHUNK 32u                      /* marker pages per write (128 KiB on the stack) */
+#define MAX_BLOCK 8192u
+#define BUFFER (128u * 1024)           /* on the stack; the most one write of markers holds */
 
 /* Darwin syscall numbers (bsd/kern/syscalls.master, iOS 6). */
 #define SYS_exit 1
@@ -315,7 +315,7 @@ static int run(int con, const char *path, const char *const argv[])
  * on, after it_keybag has formatted the effaceable storage, each file gets its key at creation and its
  * pages go through the AES like those of any file the daemons write. 0 on success.
  */
-static int data_protect(uint8_t *buf, int on)
+static int data_protect(uint8_t *buf, uint32_t block, int on)
 {
     int fd = (int)sys(SYS_open, (long)DATA_RDEV, O_RDWR, 0, 0);
     int st = 0;
@@ -323,11 +323,11 @@ static int data_protect(uint8_t *buf, int on)
     if (fd < 0) {
         return -1;
     }
-    if (xfer(0, fd, buf, BLOCK, 0) != BLOCK || buf[1024] != 'H') {
+    if (xfer(0, fd, buf, block, 0) != (ssize_t)block || buf[1024] != 'H') {
         st = -2;
     } else {
         buf[1024 + 4] = on ? (buf[1024 + 4] | 0x40) : (buf[1024 + 4] & ~0x40);
-        if (xfer(1, fd, buf, BLOCK, 0) != BLOCK) {
+        if (xfer(1, fd, buf, block, 0) != (ssize_t)block) {
             st = -3;
         }
         sys(SYS_fsync, fd, 0, 0, 0);
@@ -349,13 +349,14 @@ static void mkdir_as(const char *path, int mode, int uid)
 /* ---- the table ----------------------------------------------------------------------------------- */
 
 #define TABLE_PATH "/usr/local/share/it_install.table"
-#define TABLE_HEAD 44
+#define TABLE_HEAD 48
 #define RUN_BYTES 12
 #define RUNS_PER_READ 256
 
 typedef struct {
     uint32_t check;
     uint8_t magic[16];
+    uint32_t block;                     /* bytes: the disk's sector, a marker page */
     uint32_t system_lba, system_blocks, seed_blocks, runs;
 } Table;
 
@@ -385,28 +386,29 @@ static int table_open(Table *t)
     uint8_t h[TABLE_HEAD];
     int fd = (int)sys(SYS_open, (long)TABLE_PATH, O_RDONLY, 0, 0);
 
-    if (fd < 0 || read_full(fd, h, TABLE_HEAD) != 0 || memcmp(h, "ITINST02", 8) != 0) {
+    if (fd < 0 || read_full(fd, h, TABLE_HEAD) != 0 || memcmp(h, "ITINST03", 8) != 0) {
         return -1;
     }
     t->check = get32(h + 8);
     memcpy(t->magic, h + 12, 16);
-    t->system_lba = get32(h + 28);
-    t->system_blocks = get32(h + 32);
-    t->seed_blocks = get32(h + 36);
-    t->runs = get32(h + 40);
+    t->block = get32(h + 28);
+    t->system_lba = get32(h + 32);
+    t->system_blocks = get32(h + 36);
+    t->seed_blocks = get32(h + 40);
+    t->runs = get32(h + 44);
     return fd;
 }
 
 static void marker(const Table *t, uint8_t *page, uint32_t source, uint32_t block)
 {
-    memset(page, 0, BLOCK);
+    memset(page, 0, t->block);
     memcpy(page, t->magic, 16);
     put32(page + 16, source);
     put32(page + 20, block);
     put32(page + 24, source ^ block ^ t->check);
 }
 
-/* Up to three Apple_HFS (0xAF) entries, LBAs in 4 KiB sectors; a count of 0 leaves the entry out. */
+/* Up to three Apple_HFS (0xAF) entries, LBAs in the disk's sectors; a count of 0 leaves the entry out. */
 static void mbr(uint8_t *sector, const uint32_t start[3], const uint32_t count[3])
 {
     uint8_t *e = sector + 446;
@@ -424,11 +426,11 @@ static void mbr(uint8_t *sector, const uint32_t start[3], const uint32_t count[3
     sector[511] = 0xaa;
 }
 
-static void write_mbr(int con, int disk, uint8_t *buf, const uint32_t start[3], const uint32_t count[3])
+static void write_mbr(int con, int disk, uint8_t *buf, uint32_t block, const uint32_t start[3], const uint32_t count[3])
 {
-    memset(buf, 0, BLOCK);
+    memset(buf, 0, block);
     mbr(buf, start, count);
-    if (xfer(1, disk, buf, BLOCK, 0) != BLOCK) {
+    if (xfer(1, disk, buf, block, 0) != (ssize_t)block) {
         park(con, "MBR write");
     }
     sys(SYS_fsync, disk, 0, 0, 0);
@@ -655,7 +657,7 @@ static void make_links(Copy *c, int table)
 #define DATA_DEV "/dev/disk0s2"
 #define SEED_DEV "/dev/disk0s3"
 #define SEED_MNT "/mnt1"
-#define KEYBAG_HELPER "/usr/bin/TiSerialFlasher"   /* it_keybag's slot on the ramdisk (firmwarekit n94_recipe.rs) */
+#define KEYBAG_HELPER "/usr/bin/TiSerialFlasher"   /* it_keybag's slot on the ramdisk (firmwarekit a5_recipe.rs) */
 
 /* Writes the marker pages of every run, `chunk` pages per write; partition start of source 0, 1. */
 static void write_markers(int con, int disk, int table, const Table *t, const uint32_t start[2], uint8_t *buf,
@@ -684,11 +686,11 @@ static void write_markers(int con, int disk, int table, const Table *t, const ui
             for (uint32_t i = 0; i < count; i += n) {
                 n = count - i < chunk ? count - i : chunk;
                 for (uint32_t k = 0; k < n; k++) {
-                    marker(t, buf + k * BLOCK, source, first + i + k);
+                    marker(t, buf + k * t->block, source, first + i + k);
                 }
-                ssize_t w = xfer(1, disk, buf, n * BLOCK, (uint64_t)(start[source] + first + i) * BLOCK);
+                ssize_t w = xfer(1, disk, buf, n * t->block, (uint64_t)(start[source] + first + i) * t->block);
 
-                if (w != (ssize_t)(n * BLOCK)) {
+                if (w != (ssize_t)(n * t->block)) {
                     say_num(con, "it_install: write of source ", source);
                     say_num(con, "it_install:   at block ", first + i);
                     say_num(con, "it_install:   disk block ", start[source] + first + i);
@@ -710,12 +712,15 @@ static void write_markers(int con, int disk, int table, const Table *t, const ui
 __attribute__((section(".text.start"), noreturn)) void _start(void)
 {
     static const char *const newfs[] = { "newfs_hfs", "-s", "-J", "-v", "Data", DATA_RDEV, 0 };
+    /* on 8 KiB sectors as restored does it: no block and no B-tree node smaller than a sector */
+    static const char *const newfs_8k[] = { "newfs_hfs", "-s", "-J", "-v", "Data", "-b", "8192", "-n", "a=8192,c=8192,e=8192",
+                                            DATA_RDEV, 0 };
     static const char *const mount_data[] = { "mount_hfs", DATA_DEV, DATA_MNT, 0 };
     /* read-write: a journaled volume is refused read-only while its journal needs replaying; the seed is
      * thrown away after the copy */
     static const char *const mount_seed[] = { "mount_hfs", SEED_DEV, SEED_MNT, 0 };
     static const char *const keybag[] = { "it_keybag", 0 };
-    uint8_t buf[CHUNK * BLOCK] __attribute__((aligned(16)));
+    uint8_t buf[BUFFER] __attribute__((aligned(16)));
     char from[PATH_MAX], to[PATH_MAX];
     uint32_t start[3], count[3], bsize = 0, chunk;
     uint64_t blocks = 0;
@@ -738,23 +743,27 @@ __attribute__((section(".text.start"), noreturn)) void _start(void)
         park(con, "DKIOCGETBLOCK*");
     }
     say_num(con, "it_install: blocks ", (uint32_t)blocks);
-    /* system, then data, then the seed at the end (a whole number of 8 blocks: 32 KiB) */
+    say_num(con, "it_install:   of bytes ", bsize);
+    /* system, then data, then the seed at the end (from a multiple of 8 blocks) */
     start[0] = t.system_lba;
     count[0] = t.system_blocks;
     start[2] = (uint32_t)((blocks - t.seed_blocks) & ~7ull);
     count[2] = t.seed_blocks;
     start[1] = start[0] + count[0];
-    if (bsize != BLOCK || blocks > 0xffffffffull || start[2] < start[1] + 65536) {
+    if (bsize != t.block || bsize > MAX_BLOCK || blocks > 0xffffffffull || start[2] < start[1] + 65536) {
         park(con, "disk geometry");
     }
     count[1] = start[2] - start[1];
 
-    /* How much the block device takes per write: the largest power of two up to CHUNK that works. */
-    for (chunk = CHUNK; chunk; chunk >>= 1) {
-        for (uint32_t i = 0; i < chunk; i++) {
-            marker(&t, buf + i * BLOCK, 0, i);
+    /* How much the block device takes per write: the largest power of two up to the buffer that works. */
+    for (chunk = 32; chunk; chunk >>= 1) {
+        if (chunk * bsize > sizeof(buf)) {
+            continue;
         }
-        if (xfer(1, disk, buf, chunk * BLOCK, (uint64_t)start[0] * BLOCK) == (ssize_t)(chunk * BLOCK)) {
+        for (uint32_t i = 0; i < chunk; i++) {
+            marker(&t, buf + i * bsize, 0, i);
+        }
+        if (xfer(1, disk, buf, chunk * bsize, (uint64_t)start[0] * bsize) == (ssize_t)(chunk * bsize)) {
             break;
         }
     }
@@ -765,7 +774,7 @@ __attribute__((section(".text.start"), noreturn)) void _start(void)
         uint32_t starts[2] = { start[0], start[2] };
         write_markers(con, disk, table, &t, starts, buf, chunk);
     }
-    write_mbr(con, disk, buf, start, count);
+    write_mbr(con, disk, buf, bsize, start, count);
     sys(SYS_close, disk, 0, 0, 0);      /* closing the whole disk after a write re-probes its partitions */
     say(con, "it_install: MBR written\n");
 
@@ -778,10 +787,10 @@ __attribute__((section(".text.start"), noreturn)) void _start(void)
         }
         sys(SYS_close, fd, 0, 0, 0);
     }
-    if (run(con, "/sbin/newfs_hfs", newfs) != 0) {
+    if (run(con, "/sbin/newfs_hfs", bsize > 4096 ? newfs_8k : newfs) != 0) {
         park(con, "newfs_hfs");
     }
-    say_num(con, "it_install: content protection on -> ", (uint32_t)data_protect(buf, 1));
+    say_num(con, "it_install: content protection on -> ", (uint32_t)data_protect(buf, bsize, 1));
     say(con, "it_install: effaceable storage first (the keybag waits for the mount)\n");
     run(con, KEYBAG_HELPER, keybag);
     if (run(con, "/sbin/mount_hfs", mount_data) != 0) {
@@ -822,7 +831,7 @@ __attribute__((section(".text.start"), noreturn)) void _start(void)
         park(con, "no /dev/rdisk0");
     }
     count[2] = 0;
-    write_mbr(con, disk, buf, start, count);
+    write_mbr(con, disk, buf, bsize, start, count);
     sys(SYS_close, disk, 0, 0, 0);
     sys(SYS_sync, 0, 0, 0, 0);
     msleep(1000);

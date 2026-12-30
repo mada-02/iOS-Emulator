@@ -10,7 +10,7 @@ pub enum Soc {
     S5l8720,
     S5l8920,
     S5l8930,
-    /// The A5 (iPhone 4S): booted by kboot, its NAND a PPN page store (n94_recipe).
+    /// The A5: booted by kboot, its NAND a PPN page store (a5_recipe).
     S5l8940,
 }
 
@@ -26,6 +26,7 @@ pub enum Board {
     N81,
     N90,
     N94,
+    K93,
 }
 
 impl Board {
@@ -40,6 +41,7 @@ impl Board {
             "n81ap" => Board::N81,
             "n90ap" => Board::N90,
             "n94ap" => Board::N94,
+            "k93ap" => Board::K93,
             _ => return None,
         })
     }
@@ -54,6 +56,7 @@ impl Board {
             Board::N81 => "n81ap",
             Board::N90 => "n90ap",
             Board::N94 => "n94ap",
+            Board::K93 => "k93ap",
         }
     }
     pub fn soc(self) -> Soc {
@@ -62,7 +65,7 @@ impl Board {
             Board::N72 => Soc::S5l8720,
             Board::N18 | Board::N88 => Soc::S5l8920,
             Board::K48 | Board::N81 | Board::N90 => Soc::S5l8930,
-            Board::N94 => Soc::S5l8940,
+            Board::N94 | Board::K93 => Soc::S5l8940,
         }
     }
     pub fn product_type(self) -> &'static str {
@@ -76,6 +79,7 @@ impl Board {
             Board::N81 => "iPod4,1",
             Board::N90 => "iPhone3,1",
             Board::N94 => "iPhone4,1",
+            Board::K93 => "iPad2,1",
         }
     }
     pub fn marketing_name(self) -> &'static str {
@@ -89,6 +93,7 @@ impl Board {
             Board::N81 => "iPod touch (4th generation)",
             Board::N90 => "iPhone 4",
             Board::N94 => "iPhone 4S",
+            Board::K93 => "iPad 2",
         }
     }
     pub fn is_phone(self) -> bool {
@@ -197,16 +202,16 @@ pub fn ipad(d: &IPad, hardware: &DeviceInfo, serial: &str) -> BootConfig {
     BootConfig { argv, machine: board.clone() }
 }
 
-/// One preparation boot of the iPhone 4S (-M iPhone-4S): its kboot bundle on `cpus` cores and its page store,
+/// One preparation boot of an A5 board: its kboot bundle on `cpus` cores and its page store,
 /// written in place (`overlay` None) or through an overlay. The machine has no die-id, Wi-Fi or baseband options.
-pub struct N94 {
+pub struct A5 {
     pub kboot: String,
     pub nand: String,
     pub overlay: Option<String>,
     pub cpus: u32,
 }
 
-pub fn n94(d: &N94, hardware: &DeviceInfo, serial: &str) -> BootConfig {
+pub fn a5(d: &A5, hardware: &DeviceInfo, serial: &str) -> BootConfig {
     let mut machine = format!("{},kboot={},nand={}", hardware.machine, escape(&d.kboot), escape(&d.nand));
     if let Some(o) = &d.overlay {
         machine += &format!(",nand-overlay={}", escape(o));

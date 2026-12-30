@@ -1,5 +1,6 @@
 """The other A5 devices' firmware, looked up online (api.ipsw.me, Apple's servers, The Apple Wiki's keys).
 a5fw.py keys PRODUCT...         which versions have every key a preparation needs, and what the others lack
+a5fw.py entry PRODUCT BUILD...  their entries for resources/firmware-catalog.json, on stdout (status untested)
 a5fw.py dt BUILD PRODUCT...     their decrypted device trees into a5-work/dec/<product>-<build>.dt.bin (dt.py, cmpdt.py). Only
                                 a few KB of each IPSW are downloaded."""
 import json, os, re, struct, subprocess, sys, time, urllib.parse, urllib.request, zlib
@@ -59,11 +60,40 @@ def device_tree(product, build):
     if b"compatible" not in plain: raise RuntimeError("decrypted to junk: wrong key?")
     file = os.path.join(dec, "%s-%s.dt.bin" % (product, build)); open(file, "wb").write(plain); return file
 
+def entry(product, build):
+    device = json.load(get("https://api.ipsw.me/v4/device/%s?type=ipsw" % product)); fw = next(f for f in device["firmwares"] if f["buildid"] == build)
+    text = key_pages(product)[build][1]; board = device["boardconfig"].lower(); known = {}
+    names = "RootFS UpdateRamdisk RestoreRamdisk AppleLogo BatteryCharging0 BatteryCharging1 BatteryFull BatteryLow0 BatteryLow1 DeviceTree GlyphCharging GlyphPlugin iBEC iBoot iBSS Kernelcache LLB RecoveryMode"
+    for n in names.split():
+        file, key, iv = (field(text, n + part) for part in ("", "Key", "IV"))
+        if not file or not re.fullmatch(r"[0-9a-fA-F]{32,}", key): continue
+        disk = n == "RootFS" or "Ramdisk" in n
+        known[{"RootFS": "rootfs", "Kernelcache": "kernelcache"}.get(n, n.replace("disk", "Disk"))] = {"file": file + ".dmg" * (disk and not file.endswith(".dmg")), "key": key, **({"iv": iv} if n != "RootFS" else {})}
+    key_lines = ",\n".join("   %s: %s" % (json.dumps(n), json.dumps(k)) for n, k in known.items())
+    released = (fw["releasedate"] or fw["uploaddate"])[:10]
+    return """ {
+  "id": "%s-%s",
+  "board": "%s",
+  "product_type": "%s",
+  "version": "%s",
+  "build": "%s",
+  "released": "%s",
+  "status": "untested",
+  "source": %s,
+  "keys": {
+%s
+  },
+  "recipe": {"name": "%s", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
+  "emulator": {"min_protocol": 1},
+  "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
+ },""" % (board, build, board, product, fw["version"], build, released, json.dumps({"kind": "ipsw", "url": fw["url"], "sha1": fw["sha1sum"], "bytes": fw["filesize"]}), key_lines, board[:-2])
+
 def safely(work):
     try: return work()
     except Exception as e: return "failed: %r" % e
 
-if len(sys.argv) < 3 or sys.argv[1] not in ("keys", "dt"): sys.exit(__doc__)
+if len(sys.argv) < 3 or sys.argv[1] not in ("keys", "dt", "entry"): sys.exit(__doc__)
+if sys.argv[1] == "entry": [print(entry(sys.argv[2], b)) for b in sys.argv[3:]]; sys.exit()
 jobs = [(p, (lambda p=p: keys(p))) for p in sys.argv[2:]] if sys.argv[1] == "keys" else [(p, (lambda p=p: device_tree(p, sys.argv[2]))) for p in sys.argv[3:]]
 with ThreadPoolExecutor(4) as pool:
     for (p, _), r in zip(jobs, pool.map(lambda j: safely(j[1]), jobs)): print(p, "->", r)

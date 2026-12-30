@@ -9,6 +9,7 @@ std::string ProductName(const std::string &board) {
         {"n45ap", "iPod touch 1G"}, {"m68ap", "iPhone (original)"},    {"n72ap", "iPod touch 2G"},
         {"n18ap", "iPod touch 3G"}, {"n81ap", "iPod touch 4G"}, {"n88ap", "iPhone 3GS"},
         {"n90ap", "iPhone 4"},      {"k48ap", "iPad"},          {"n94ap", "iPhone 4S"},
+        {"k93ap", "iPad 2 (Wi-Fi)"},
     };
     auto found = names.find(board);
     return found != names.end() ? found->second : board;

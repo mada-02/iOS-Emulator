@@ -2,7 +2,9 @@
 
 Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3.6) first. State as of 2026-12-29.
 
-**Next: the other A5 devices, starting with the iPad 2 Wi-Fi. The plan is in `../other-a5/README.md`.** 9.3.6's frame rate is good enough for
+**Next: the other A5 devices. The iPad 2 Wi-Fi runs 6.1.3; what comes after it is in `../other-a5/README.md`.** The machine is now a row of a table there and
+here (`hw/arm/s5l8940.c`, was `n94.c`), the PMU model holds both parts (`s5l8940_pmu.c`, was `s5l8940_d1881.c`), and firmwarekit's
+`n94_recipe.rs` and `n94nand.rs` are `a5_recipe.rs` and `a5nand.rs`: older notes below use the old names. 9.3.6's frame rate is good enough for
 now (the user's call), so problem 3 below waits.
 
 ## Where it was left (2026-12-29, second session: the second-boot hang, and jailbreaking 8.x and 9.x)
@@ -213,7 +215,8 @@ tools\ksym.py / kdis.py kernel                          a decrypted kernel's sym
 tools\cxr.py cache image addr...                        shared-cache code that makes or calls an address (movw/movt/add pc, bl)
 tools\jbfit.py kernel...                               does 7.1.2's remount pattern fit a kernel, and code shaped like it
 tools\health.py 985 app28 home                          is a build all right? a screenshot and the services that matter (~40 s)
-tools\a5fw.py, cmpdt.py                                 other devices' keys and device trees, and what differs from the 4S's
+tools\a5fw.py, cmpdt.py                                 other devices' keys, catalog entries and device trees, and what differs from the 4S's
+tools\touch.py 210 app33 home                          where taps land on an iPad, on a Safari page that writes them down
 ```
 
 Not for comparisons: `-Prof`, `LT_GL_THREAD_LOG` and the samplers all cost speed. A/B with `LT_SCANOUT_DEFER=off`.

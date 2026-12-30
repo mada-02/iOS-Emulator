@@ -10,7 +10,7 @@ Usage: build.py OUT_DIR    (with clang and ld.lld on the PATH: MSYS2 UCRT64's mi
 
 There is no Apple toolchain here: clang compiles each source as a bare-metal armv7 ELF object, ld.lld links it
 at the addresses the Mach-O will map, and the writer below wraps the ELF's bytes in a Mach-O. firmwarekit ships
-the results in resources/guest-tools/ (n94_recipe.rs puts them on the install ramdisk). The ELF reader and the
+the results in resources/guest-tools/ (a5_recipe.rs puts them on the install ramdisk). The ELF reader and the
 Mach-O writer are iPhonEmu's (https://github.com/kazin1898/iPhonEmu, tools/ios-prep/guest_install.py,
 GPL-2.0-or-later).
 """

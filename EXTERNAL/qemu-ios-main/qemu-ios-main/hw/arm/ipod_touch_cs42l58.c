@@ -352,7 +352,7 @@ static const TypeInfo cs42l61_info = {
     .instance_init = cs42l61_init,
 };
 
-/* The iPhone 4S's (n94.c): a CS42L58 register file that reports its own power-down done. */
+/* The iPhone 4S's (s5l8940.c): a CS42L58 register file that reports its own power-down done. */
 static void cs42l63_init(Object *obj)
 {
     CS42L58(obj)->pdn_status63 = true;

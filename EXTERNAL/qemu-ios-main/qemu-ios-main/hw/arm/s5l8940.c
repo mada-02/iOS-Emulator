@@ -1,11 +1,9 @@
 /*
- * Apple S5L8940X "A5" board, Cortex-A9: iPhone 4S (N94AP, -M iPhone-4S).
+ * The Apple S5L8940X ("A5") boards, two Cortex-A9s: iPhone 4S (N94AP, -M iPhone-4S) and iPad 2 (K93AP, -M iPad-2).
+ * What differs per board is its S5L8940Board; the rest of the file is the SoC.
  *
- * Milestone 1 of docs/n94/README.md: enter the iOS 6.1.3 (10B329) kernel
- * directly, with no boot ROM or iBoot, and get its console on UART0. Only
- * what the kernel's platform expert needs is modeled: DRAM, the AIC, the
- * PMGR timers, the GPIO block, the L2 controller and the UARTs. Every other
- * peripheral address falls into an unimplemented-device window that logs the
+ * The kernel is entered directly, with no boot ROM or iBoot. A peripheral
+ * address with no model falls into an unimplemented-device window that logs the
  * access (-d unimp) instead of faulting, so bring-up can see what the kernel
  * reaches for next.
  *
@@ -18,7 +16,7 @@
  *
  * Ported from iPhonEmu (https://github.com/kazin1898/iPhonEmu, GPL-2.0-or-later), where this machine
  * reached the home screen of iOS 6.1.3. This engine's version adds what the portable API needs: the
- * guest agent and pasteboard on the QEMU_CALL trap, n94_press_button, the D1881's shutdown latch, and
+ * guest agent and pasteboard on the QEMU_CALL trap, s5l8940_press_button, the PMU's shutdown latch, and
  * a NAND overlay (s5l8940_iop's nand-overlay), so a prepared device stays read-only, and save states.
  * The console shows the panel as it scans out (the app turns the picture itself).
  */
@@ -69,14 +67,101 @@
 #include "trace.h"
 #include "windows-memory.c.inc"
 
-#define TYPE_N94_MACHINE MACHINE_TYPE_NAME("iPhone-4S")
-#define N94_MAX_CPUS 2                   /* the A5's two Cortex-A9s (DT cpus/cpu0, cpu1) */
-OBJECT_DECLARE_SIMPLE_TYPE(N94MachineState, N94_MACHINE)
+typedef struct S5L8940I2CDevice {
+    uint8_t bus, addr;
+    const char *type;
+} S5L8940I2CDevice;
 
-struct N94MachineState {
+/* One A5 board: what its device tree has different from the others'. */
+typedef struct S5L8940Board {
+    const char *desc;
+    uint8_t board_id;                    /* PMGR POWER_ID[23:16] */
+    S5L8940I2CDevice i2c[9];             /* in creation order (the snapshot's); the accelerometer before the gyro */
+    const char *accel_dt, *gyro_dt;      /* their "orientation" in the DT (ios_dt_mount) */
+    uint32_t pmu_gpio_levels;            /* the PMU's GPIO inputs that rest high */
+    const MTSensorProfile *mt_profile;   /* the sensor the digitizer reports */
+    bool touch_landscape;                /* a portrait digitizer under a panel that scans landscape */
+    uint16_t volup, voldown, ringer;     /* the buttons that aren't on the same GPIO everywhere (S5L8930_GPIO_PIN) */
+    uint16_t gauge_mah;
+    BCMSDIOChip wifi;                    /* the chip as AppleBCMWLAN matches it, but for its address (wifi-mac=) */
+    bool wifi_on_usb;                    /* on the EHCI's port 3 (HSIC), else an SDIO card */
+} S5L8940Board;
+
+static const S5L8940Board s5l8940_n94 = {
+    .desc = "iPhone 4S (N94AP, S5L8940X)",
+    .board_id = 0x08,
+    /*
+     * The PMU driver's first read of the D1881 timing out on an unimplemented block was a kernel panic, and with the
+     * bus there but empty it retried the read forever. The other parts reuse the A4 boards' models for the same chips
+     * (the codec driver never checks its ID).
+     */
+    .i2c = {
+        { 0, 0x74, TYPE_S5L8940_D1881 },     /* pmu,d1881 */
+        { 0, 0x4a, TYPE_CS42L63 },            /* audio-control,cs42l63: a MAP register file */
+        { 1, 0x49, TYPE_S5L8930_TSL2581 },    /* als,tsl2581 */
+        { 1, 0x0d, TYPE_S5L8930_AK8975 },     /* compass,akm8975b */
+        { 2, 0x19, TYPE_LIS302DL },           /* accelerometer,lis331dlh */
+        { 2, 0x6a, TYPE_S5L8930_L3G4200D },   /* gyro,ap3gdl */
+    },
+    .accel_dt = "ff00000000ff00000000ff00",
+    .gyro_dt = "ff00000000ff000000000100",
+    .mt_profile = &mt_profile_n94,
+    .volup = 0x003, .voldown = 0x002, .ringer = 0x004,
+    .gauge_mah = 1432,
+    /* A BCM4330 B2: the module's strings (chip, then board) pick "N94 UNO3 - 4330b2 - Murata". */
+    .wifi = {
+        .manfid = 0x02d0, .prodid = 0x4330,
+        .vers1 = { "s=B2", "P=N94 V=m" },
+        .no_common_funce = true,
+        .fw_version = "wl0: Oct  5 2012 17:36:03 version 5.90.100.5",
+    },
+    .wifi_on_usb = true,
+};
+
+/* The iPad 2 with Wi-Fi only. Its prox,ad7147a (i2c1 0x2c) isn't modeled: nothing answers, and its driver gives up. */
+static const S5L8940Board s5l8940_k93 = {
+    .desc = "iPad 2 Wi-Fi (K93AP, S5L8940X)",
+    .board_id = 0x04,
+    .i2c = {
+        { 0, 0x3c, TYPE_S5L8940_D1946 },     /* pmu,d1946 */
+        { 0, 0x4a, TYPE_CS42L63 },
+        { 1, 0x0e, TYPE_S5L8930_AK8975 },
+        { 2, 0x19, TYPE_LIS302DL },
+        { 2, 0x39, TYPE_S5L8930_TSL2581 },
+        { 2, 0x68, TYPE_S5L8930_L3G4200D },
+    },
+    .accel_dt = "00010000ff0000000000ff00",
+    .gyro_dt = "ff00000000ff000000000100",
+    .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */
+    .mt_profile = &mt_profile_k93,
+    .touch_landscape = true,
+    .volup = 0x701, .voldown = 0x703, .ringer = 0x602,
+    .gauge_mah = 6930,
+    /* A BCM4329 C0: "K94 Second - 4329c0", the module all the iPad 2s share. */
+    .wifi = {
+        .manfid = 0x02d0, .prodid = 0x4329,
+        .chipid = 0x00044329,                /* rev 4 = C0 (k93 10B329 0x80af8e46) */
+        .sdiod_base = 0x18011000,
+        .vers1 = { "", "", "s=C0", "P=K94" },
+        .no_common_funce = true,
+        .fw_version = "wl0: Oct 26 2012 00:32:16 version 4.221.122",   /* 10B329's 4329c0/second.bin */
+    },
+};
+
+#define TYPE_S5L8940_MACHINE "s5l8940-machine"
+#define S5L8940_MAX_CPUS 2                   /* the A5's two Cortex-A9s (DT cpus/cpu0, cpu1) */
+OBJECT_DECLARE_TYPE(S5L8940MachineState, S5L8940MachineClass, S5L8940_MACHINE)
+
+struct S5L8940MachineClass {
+    MachineClass parent;
+    const S5L8940Board *board;
+};
+
+struct S5L8940MachineState {
     MachineState parent;
+    const S5L8940Board *board;
     ARMCPU *cpu;                         /* cpu0, the boot core */
-    ARMCPU *cpus[N94_MAX_CPUS];
+    ARMCPU *cpus[S5L8940_MAX_CPUS];
     MemoryRegion dram;
     MemoryRegion dram_lo;                /* DRAM's first page at PA 0 (the kernel's reset-vector page) */
     MemoryRegion usb_sram;
@@ -85,11 +170,11 @@ struct N94MachineState {
     DeviceState *gpio;
     DeviceState *display;                /* the display pipe, CLCD, RGBOUT, TV-out (hw/arm/s5l8930_display.c) */
     synopsys_usb_state *usb_otg;
-    MemoryRegion sac;                    /* the panel's adaptive clocking block (n94_sac_ops) */
+    MemoryRegion sac;                    /* the panel's adaptive clocking block (s5l8940_sac_ops) */
     uint32_t sac_regs[0x40];
-    struct N94RegFile *dwi, *pl310_cif, *armio[2];
+    struct S5L8940RegFile *dwi, *pl310_cif, *armio[2];
     Chardev *gauge;                      /* the bq27540 on uart5's HDQ line (s5l8930_hdq.c) */
-    Object *pmu;                         /* the D1881 (its vbat-mv follows battery-level; its button events) */
+    Object *pmu;                         /* the PMU (its vbat-mv follows battery-level; its button events) */
     int battery_level;                   /* %, battery-level property */
     bool ring_silent;                    /* ring-switch: the side switch at silent (default off: ring) */
     uint32_t backlight_level;            /* the panel backlight's 11-bit level, as the DWI last sent it */
@@ -102,7 +187,7 @@ struct N94MachineState {
     char *kboot_path;
     char *nand_path;                     /* nand=: the PPN page store directory (tools/ios-prep nand) */
     char *nand_overlay;                  /* nand-overlay=: where the guest's writes go (nand= stays read-only) */
-    uint8_t wifi_mac[6];                 /* the BCM4330's OTP address (wifi-mac=) */
+    uint8_t wifi_mac[6];                 /* the Wi-Fi chip's own address (wifi-mac=) */
     char *usb_tcp_addr;                  /* usb-tcp-addr=: the host bridge (tools/dev/usbmux_bridge.py) */
     GuestPackage pkg;                    /* the GL front end's hello, guest packages (hw/arm/guest-package.c) */
     GuestPasteboard pb;                  /* hw/arm/guest-pasteboard.c */
@@ -110,13 +195,13 @@ struct N94MachineState {
 
 };
 
-static void n94_battery_update(N94MachineState *s);
+static void s5l8940_battery_update(S5L8940MachineState *s);
 
 #define KBOOT_MAGIC "K48KBOOT"
 #define KBOOT_TRAILER_LEN 24
 #define KBOOT_SEGMENT_LEN 20
 
-static qemu_irq n94_irq(N94MachineState *s, int irq)
+static qemu_irq s5l8940_irq(S5L8940MachineState *s, int irq)
 {
     return qdev_get_gpio_in(s->aic, irq);
 }
@@ -126,7 +211,7 @@ static qemu_irq n94_irq(N94MachineState *s, int irq)
  * on panics on zeros ("EntropyData needed 64 bytes, but got 0"). A property is its name in 32 bytes, its
  * length and its value.
  */
-static void n94_fill_random_seed(char *image, uint32_t len)
+static void s5l8940_fill_random_seed(char *image, uint32_t len)
 {
     static const char name[32] = "random-seed";
     const uint32_t size = 64;
@@ -145,9 +230,9 @@ static void n94_fill_random_seed(char *image, uint32_t len)
  * ipad1.c does: iOS writes over the memory the bundle occupies, so a reset
  * that did not re-stage it would resume into junk.
  */
-static void n94_cpu_reset(void *opaque)
+static void s5l8940_cpu_reset(void *opaque)
 {
-    N94MachineState *s = N94_MACHINE(opaque);
+    S5L8940MachineState *s = S5L8940_MACHINE(opaque);
     CPUState *cs = CPU(s->cpu);
     g_autofree char *data = NULL;
     g_autoptr(GError) gerr = NULL;
@@ -155,7 +240,7 @@ static void n94_cpu_reset(void *opaque)
     const uint8_t *trailer;
     uint32_t load_pa, entry_pa, bootargs_pa, image_len;
 
-    for (int i = 0; i < N94_MAX_CPUS; i++) {
+    for (int i = 0; i < S5L8940_MAX_CPUS; i++) {
         if (s->cpus[i]) {
             cpu_reset(CPU(s->cpus[i]));      /* cpu1 comes out of reset powered off */
         }
@@ -166,12 +251,12 @@ static void n94_cpu_reset(void *opaque)
     ipod_agent_reset(s->agent);
 
     if (!g_file_get_contents(s->kboot_path, &data, &size, &gerr)) {
-        error_report("n94: cannot read kboot bundle '%s': %s", s->kboot_path, gerr->message);
+        error_report("s5l8940: cannot read kboot bundle '%s': %s", s->kboot_path, gerr->message);
         exit(1);
     }
     if (size < KBOOT_TRAILER_LEN ||
         memcmp(data + size - KBOOT_TRAILER_LEN, KBOOT_MAGIC, 8) != 0) {
-        error_report("n94: '%s' is not a K48KBOOT bundle", s->kboot_path);
+        error_report("s5l8940: '%s' is not a K48KBOOT bundle", s->kboot_path);
         exit(1);
     }
     trailer = (const uint8_t *)data + size - KBOOT_TRAILER_LEN;
@@ -183,14 +268,14 @@ static void n94_cpu_reset(void *opaque)
     if (image_len > size - KBOOT_TRAILER_LEN ||
         load_pa < S5L8940_DRAM_BASE ||
         (uint64_t)load_pa + image_len > S5L8940_DRAM_BASE + S5L8940_DRAM_SIZE) {
-        error_report("n94: kboot bundle does not fit in DRAM (load 0x%x len 0x%x)",
+        error_report("s5l8940: kboot bundle does not fit in DRAM (load 0x%x len 0x%x)",
                      load_pa, image_len);
         exit(1);
     }
-    n94_fill_random_seed(data, image_len);
+    s5l8940_fill_random_seed(data, image_len);
     if (address_space_write(&address_space_memory, load_pa,
                             MEMTXATTRS_UNSPECIFIED, data, image_len) != MEMTX_OK) {
-        error_report("n94: cannot stage kboot bundle at 0x%x", load_pa);
+        error_report("s5l8940: cannot stage kboot bundle at 0x%x", load_pa);
         exit(1);
     }
     for (gsize off = image_len; off + KBOOT_SEGMENT_LEN <= size - KBOOT_TRAILER_LEN;) {
@@ -200,7 +285,7 @@ static void n94_cpu_reset(void *opaque)
 
         off += KBOOT_SEGMENT_LEN + (zero ? 0 : len);
         if (memcmp(seg, "K48SEG\0\0", 8) != 0 || off > size - KBOOT_TRAILER_LEN) {
-            error_report("n94: malformed segment in kboot bundle");
+            error_report("s5l8940: malformed segment in kboot bundle");
             exit(1);
         }
         if (zero) {
@@ -222,7 +307,7 @@ static void n94_cpu_reset(void *opaque)
  * model scans it out from reset, so AppleH4PCLCD finds the pipe programmed.
  * tools/ios-prep puts it at the top of DRAM under pram (0x9f700000, 640x960).
  */
-static bool n94_kboot_video(const char *path, uint32_t *base, uint32_t *width, uint32_t *height)
+static bool s5l8940_kboot_video(const char *path, uint32_t *base, uint32_t *width, uint32_t *height)
 {
     g_autofree char *data = NULL;
     gsize size;
@@ -249,16 +334,24 @@ static bool n94_kboot_video(const char *path, uint32_t *base, uint32_t *width, u
 
 /*
  * Touch from the host, as ipad1.c does it for the A4 boards: the QEMU pointer (absolute,
- * 0..32767 over the console, the 640x960 panel as the device is turned) is finger 0,
- * the left button pressing it; "mtt" events (the portable API's touches) carry up to five fingers.
- * The digitizer's y runs bottom-up.
+ * 0..32767 over the console, the panel as it scans) is finger 0, the left button pressing
+ * it; "mtt" events (the portable API's touches) carry up to five fingers. The digitizer is
+ * portrait and its y runs bottom-up, whichever way the panel scans.
  */
-static void n94_mouse_event(void *opaque, int x, int y, int z, int buttons)
+static void s5l8940_map_touch(S5L8940MachineState *s, int x, int y, float *fx, float *fy)
 {
-    IPodTouchMultitouchState *mt = opaque;
+    bool turned = s->board->touch_landscape;
 
-    mt->touch_x = x / 32768.0f;
-    mt->touch_y = 1.0f - y / 32768.0f;
+    *fx = turned ? 1.0f - y / 32768.0f : x / 32768.0f;
+    *fy = 1.0f - (turned ? x : y) / 32768.0f;
+}
+
+static void s5l8940_mouse_event(void *opaque, int x, int y, int z, int buttons)
+{
+    S5L8940MachineState *s = opaque;
+    IPodTouchMultitouchState *mt = s->mt;
+
+    s5l8940_map_touch(s, x, y, &mt->touch_x, &mt->touch_y);
     if (buttons && !mt->touch_down) {
         ipod_touch_multitouch_on_touch(mt);
     } else if (!buttons && mt->touch_down) {
@@ -268,11 +361,12 @@ static void n94_mouse_event(void *opaque, int x, int y, int z, int buttons)
     }
 }
 
-static void n94_mtt_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+static void s5l8940_mtt_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
 {
-    N94MachineState *s = N94_MACHINE(qdev_get_machine());
+    S5L8940MachineState *s = S5L8940_MACHINE(qdev_get_machine());
     InputMultiTouchEvent *mtt = evt->u.mtt.data;
     int slot = mtt->slot;
+    float fx, fy;
     bool down;
 
     if (slot < 0 || slot >= MT_MAX_FINGERS) {
@@ -296,8 +390,8 @@ static void n94_mtt_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         }
         down = mtt->type == INPUT_MULTI_TOUCH_TYPE_BEGIN ||
                mtt->type == INPUT_MULTI_TOUCH_TYPE_UPDATE;
-        ipod_touch_multitouch_set_finger(s->mt, slot, s->mtt_x[slot] / 32768.0f,
-                                         1.0f - s->mtt_y[slot] / 32768.0f, down);
+        s5l8940_map_touch(s, s->mtt_x[slot], s->mtt_y[slot], &fx, &fy);
+        ipod_touch_multitouch_set_finger(s->mt, slot, fx, fy, down);
         if (!down) {
             s->mtt_seen[slot] = false;
         }
@@ -307,45 +401,45 @@ static void n94_mtt_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
     }
 }
 
-static const QemuInputHandler n94_mtt_handler = {
-    .name  = "iPhone 4S Multitouch",
+static const QemuInputHandler s5l8940_mtt_handler = {
+    .name  = "A5 Multitouch",
     .mask  = INPUT_EVENT_MASK_MTT,
-    .event = n94_mtt_event,
+    .event = s5l8940_mtt_event,
 };
 
 /*
- * The buttons node's GPIO inputs (AppleM68Buttons): menu 0, hold 1, volume down 2, up 3,
- * ring/silent 4, active low, resting high in the GPIO model. Host keys as on the A4 boards:
+ * The buttons node's GPIO inputs (AppleM68Buttons): menu 0, hold 1, the volume and ring/silent ones where the
+ * board has them, active low, resting high in the GPIO model. Host keys as on the A4 boards:
  * Cmd+Shift+H home, Cmd+L hold/power, Cmd+- and Cmd+= volume; Home, End, Page Down and
  * Page Up do the same without a modifier (the Windows key rarely reaches the SDL window),
  * so the monitor's sendkey works too. A key that pressed a button always releases it. Cmd+M
  * flips the ring/silent switch; Cmd+Left and Cmd+Right (or Ctrl+) turn the device a quarter turn
  * counterclockwise or clockwise (the accelerometer's orientation; the window turns with it).
  */
-static void n94_set_button(N94MachineState *s, int pin, bool down)
+static void s5l8940_set_button(S5L8940MachineState *s, int pin, bool down)
 {
     qemu_set_irq(qdev_get_gpio_in(s->gpio, pin), !down);
-    /* the PMU sees Home and power too: its wake events (s5l8940_d1881.c) */
+    /* the PMU sees Home and power too: its wake events (s5l8940_pmu.c) */
     if (s->pmu && (pin == S5L8940_GPIO_BTN_MENU || pin == S5L8940_GPIO_BTN_HOLD)) {
         qemu_set_irq(qdev_get_gpio_in_named(DEVICE(s->pmu), "button", pin == S5L8940_GPIO_BTN_HOLD), down);
     }
 }
 
 /*
- * The ring/silent switch (buttons/ringerab, GPIO 4, flags 0: low = silent, as the iPad's is
+ * The ring/silent switch (buttons/ringerab, flags 0: low = silent, where the iPhone 4's is
  * high-active with flags 0x100) is a switch, not a button: it rests where it was put. The
  * ring-switch property sets it (QMP qom-set, also at run time) and Cmd+M flips it.
  */
-static void n94_apply_ring_switch(N94MachineState *s)
+static void s5l8940_apply_ring_switch(S5L8940MachineState *s)
 {
     if (s->gpio) {
-        s5l8930_gpio_set_rest_level(s->gpio, S5L8940_GPIO_BTN_RINGER, !s->ring_silent);
+        s5l8930_gpio_set_rest_level(s->gpio, S5L8930_GPIO_PIN(s->board->ringer), !s->ring_silent);
     }
 }
 
-static void n94_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
+static void s5l8940_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
 {
-    N94MachineState *s = N94_MACHINE(qdev_get_machine());
+    S5L8940MachineState *s = S5L8940_MACHINE(qdev_get_machine());
     int q = qemu_input_key_value_to_qcode(evt->u.key.data->key);
     bool down = evt->u.key.data->down;
     int pin = -1;
@@ -387,11 +481,11 @@ static void n94_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         switch (q) {
         case Q_KEY_CODE_L:     pin = S5L8940_GPIO_BTN_HOLD; break;
         case Q_KEY_CODE_H:     if (s->kbd_shift) pin = S5L8940_GPIO_BTN_MENU; break;
-        case Q_KEY_CODE_MINUS: pin = S5L8940_GPIO_BTN_VOLDOWN; break;
-        case Q_KEY_CODE_EQUAL: pin = S5L8940_GPIO_BTN_VOLUP; break;
+        case Q_KEY_CODE_MINUS: pin = S5L8930_GPIO_PIN(s->board->voldown); break;
+        case Q_KEY_CODE_EQUAL: pin = S5L8930_GPIO_PIN(s->board->volup); break;
         case Q_KEY_CODE_M:
             s->ring_silent = !s->ring_silent;
-            n94_apply_ring_switch(s);
+            s5l8940_apply_ring_switch(s);
             return;
         default: break;
         }
@@ -399,8 +493,8 @@ static void n94_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         switch (q) {
         case Q_KEY_CODE_HOME:  pin = S5L8940_GPIO_BTN_MENU; break;
         case Q_KEY_CODE_END:   pin = S5L8940_GPIO_BTN_HOLD; break;
-        case Q_KEY_CODE_PGDN:  pin = S5L8940_GPIO_BTN_VOLDOWN; break;
-        case Q_KEY_CODE_PGUP:  pin = S5L8940_GPIO_BTN_VOLUP; break;
+        case Q_KEY_CODE_PGDN:  pin = S5L8930_GPIO_PIN(s->board->voldown); break;
+        case Q_KEY_CODE_PGUP:  pin = S5L8930_GPIO_PIN(s->board->volup); break;
         default: break;
         }
     }
@@ -408,39 +502,39 @@ static void n94_kbd_event(DeviceState *dev, QemuConsole *src, InputEvent *evt)
         return;
     }
     s->kbd_btn_held[q] = down ? pin + 1 : 0;
-    n94_set_button(s, pin, down);
+    s5l8940_set_button(s, pin, down);
 }
 
-/* The 4S's buttons for the portable API (ipod_touch_buttons.h); no-op on other machines. */
-void n94_press_button(IPodTouchButton button, bool down)
+/* The A5 boards' buttons for the portable API (ipod_touch_buttons.h); no-op on other machines. */
+void s5l8940_press_button(IPodTouchButton button, bool down)
 {
-    static const int pins[] = {
-        [IPOD_TOUCH_BUTTON_HOME] = S5L8940_GPIO_BTN_MENU,
-        [IPOD_TOUCH_BUTTON_POWER] = S5L8940_GPIO_BTN_HOLD,
-        [IPOD_TOUCH_BUTTON_VOLUP] = S5L8940_GPIO_BTN_VOLUP,
-        [IPOD_TOUCH_BUTTON_VOLDOWN] = S5L8940_GPIO_BTN_VOLDOWN,
-    };
-    N94MachineState *s = (N94MachineState *)object_dynamic_cast(OBJECT(qdev_get_machine()), TYPE_N94_MACHINE);
+    S5L8940MachineState *s = (S5L8940MachineState *)object_dynamic_cast(OBJECT(qdev_get_machine()), TYPE_S5L8940_MACHINE);
 
-    if (!s || (unsigned)button >= ARRAY_SIZE(pins)) {
+    if (!s) {
         return;
     }
-    n94_set_button(s, pins[button], down);
+    switch (button) {
+    case IPOD_TOUCH_BUTTON_HOME:    s5l8940_set_button(s, S5L8940_GPIO_BTN_MENU, down); break;
+    case IPOD_TOUCH_BUTTON_POWER:   s5l8940_set_button(s, S5L8940_GPIO_BTN_HOLD, down); break;
+    case IPOD_TOUCH_BUTTON_VOLUP:   s5l8940_set_button(s, S5L8930_GPIO_PIN(s->board->volup), down); break;
+    case IPOD_TOUCH_BUTTON_VOLDOWN: s5l8940_set_button(s, S5L8930_GPIO_PIN(s->board->voldown), down); break;
+    default: break;
+    }
 }
 
-static const QemuInputHandler n94_kbd_handler = {
-    .name  = "iPhone 4S Buttons",
+static const QemuInputHandler s5l8940_kbd_handler = {
+    .name  = "A5 Buttons",
     .mask  = INPUT_EVENT_MASK_KEY,
-    .event = n94_kbd_event,
+    .event = s5l8940_kbd_event,
 };
 
 /* dart-nrt's translation for its clients, in the two orders their models take. */
-static hwaddr n94_dart_nrt_scaler_xlate(void *dart, uint32_t va, unsigned sid)
+static hwaddr s5l8940_dart_nrt_scaler_xlate(void *dart, uint32_t va, unsigned sid)
 {
     return s5l8930_dart_dev_xlate(dart, sid, va);
 }
 
-static hwaddr n94_dart_nrt_jpeg_xlate(void *dart, unsigned sid, uint32_t va)
+static hwaddr s5l8940_dart_nrt_jpeg_xlate(void *dart, unsigned sid, uint32_t va)
 {
     return s5l8930_dart_dev_xlate(dart, sid, va);
 }
@@ -454,16 +548,16 @@ static hwaddr n94_dart_nrt_jpeg_xlate(void *dart, unsigned sid, uint32_t va)
  * window it hung the kernel with the LCD on and the screen black. A register file whose +0x00
  * always reads ready.
  */
-#define N94_SAC_READY 0x100
+#define S5L8940_SAC_READY 0x100
 
-static uint64_t n94_sac_read(void *opaque, hwaddr addr, unsigned size)
+static uint64_t s5l8940_sac_read(void *opaque, hwaddr addr, unsigned size)
 {
     uint32_t *regs = opaque;
 
-    return regs[addr >> 2] | (addr == 0 ? N94_SAC_READY : 0);
+    return regs[addr >> 2] | (addr == 0 ? S5L8940_SAC_READY : 0);
 }
 
-static void n94_sac_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+static void s5l8940_sac_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
     uint32_t *regs = opaque;
 
@@ -474,7 +568,7 @@ static void n94_sac_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
  * Blocks the kernel only configures, as register files that read back what was written, with
  * the bits a driver polls for "done" reading clear (the operation is over at once):
  *
- * - dwi (0x3F700000, dwi,s5l8940x; AppleS5L8940XDWI, the D1881's buck control by single-wire
+ * - dwi (0x3F700000, dwi,s5l8940x; AppleS5L8940XDWI, the PMU's buck control by single-wire
  *   interface, "using DWI for BUCK changes"): three channels with their control word at +0x10,
  *   +0x20 and +0x40 (0x71 starts a transfer, bit 0 busy, polled with a deadline and a panic) and
  *   their data at +0x14, +0x24/+0x30 and +0x44; +0x00, +0x04 and +0x50 are timing set at start.
@@ -486,26 +580,26 @@ static void n94_sac_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
  *   (+0x18 <- 1, +0x1c <- 3); no error is ever latched. iOS 5 keeps the top byte of +0x04 as it is,
  *   reading it alone (9B206: ldrb at +7), so the blocks take byte and halfword accesses too.
  */
-typedef struct N94RegFile {
+typedef struct S5L8940RegFile {
     MemoryRegion mr;
     uint32_t done_mask[6];               /* {offset, bits that read 0} pairs, offset 0 ends */
     uint32_t nregs;
     uint32_t *regs;
-} N94RegFile;
+} S5L8940RegFile;
 
-static const VMStateDescription vmstate_n94_regfile = {
-    .name = "n94.regfile",
+static const VMStateDescription vmstate_s5l8940_regfile = {
+    .name = "s5l8940.regfile",
     .version_id = 1,
     .minimum_version_id = 1,
     .fields = (const VMStateField[]) {
-        VMSTATE_VARRAY_UINT32(regs, N94RegFile, nregs, 0, vmstate_info_uint32, uint32_t),
+        VMSTATE_VARRAY_UINT32(regs, S5L8940RegFile, nregs, 0, vmstate_info_uint32, uint32_t),
         VMSTATE_END_OF_LIST()
     }
 };
 
-static uint64_t n94_regfile_read(void *opaque, hwaddr addr, unsigned size)
+static uint64_t s5l8940_regfile_read(void *opaque, hwaddr addr, unsigned size)
 {
-    N94RegFile *r = opaque;
+    S5L8940RegFile *r = opaque;
     uint32_t val = r->regs[addr >> 2];
 
     for (unsigned i = 0; i + 1 < ARRAY_SIZE(r->done_mask) && r->done_mask[i]; i += 2) {
@@ -516,17 +610,17 @@ static uint64_t n94_regfile_read(void *opaque, hwaddr addr, unsigned size)
     return extract32(val, (addr & 3) * 8, size * 8);
 }
 
-static void n94_regfile_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+static void s5l8940_regfile_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
-    N94RegFile *r = opaque;
+    S5L8940RegFile *r = opaque;
     uint32_t *reg = &r->regs[addr >> 2];
 
     *reg = deposit32(*reg, (addr & 3) * 8, size * 8, val);
 }
 
-static const MemoryRegionOps n94_regfile_ops = {
-    .read = n94_regfile_read,
-    .write = n94_regfile_write,
+static const MemoryRegionOps s5l8940_regfile_ops = {
+    .read = s5l8940_regfile_read,
+    .write = s5l8940_regfile_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid.min_access_size = 1,
     .valid.max_access_size = 4,
@@ -539,18 +633,18 @@ static const MemoryRegionOps n94_regfile_ops = {
  * 0xa0000000 | level (10B329 0x80cca770). The panel shows it (s5l8930_display_set_backlight): 0x7a5
  * at boot, 0x1f7 at the slider's low end with auto-brightness on.
  */
-static void n94_dwi_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
+static void s5l8940_dwi_write(void *opaque, hwaddr addr, uint64_t val, unsigned size)
 {
-    N94RegFile *r = opaque;
-    N94MachineState *s = N94_MACHINE(qdev_get_machine());
+    S5L8940RegFile *r = opaque;
+    S5L8940MachineState *s = S5L8940_MACHINE(qdev_get_machine());
     uint32_t w;
 
-    n94_regfile_write(opaque, addr, val, size);
+    s5l8940_regfile_write(opaque, addr, val, size);
     if (addr != 0x10 && addr != 0x20 && addr != 0x40) {
         return;
     }
     w = r->regs[(addr + 4) >> 2];
-    trace_n94_dwi(addr == 0x10 ? 0 : addr == 0x20 ? 1 : 2, val, w, addr == 0x20 ? r->regs[0x30 >> 2] : 0);
+    trace_s5l8940_dwi(addr == 0x10 ? 0 : addr == 0x20 ? 1 : 2, val, w, addr == 0x20 ? r->regs[0x30 >> 2] : 0);
     if (addr != 0x20 && val == 0x71 && (w >> 28 == 0x2 || w >> 28 == 0xa)) {
         s->backlight_level = w >> 28 == 0xa ? w & 0x7ff : (w & 0x1ff) << 2 | ((w >> 9) & 3);
         if (s->display) {
@@ -559,33 +653,33 @@ static void n94_dwi_write(void *opaque, hwaddr addr, uint64_t val, unsigned size
     }
 }
 
-static const MemoryRegionOps n94_dwi_ops = {
-    .read = n94_regfile_read,
-    .write = n94_dwi_write,
+static const MemoryRegionOps s5l8940_dwi_ops = {
+    .read = s5l8940_regfile_read,
+    .write = s5l8940_dwi_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid.min_access_size = 4,
     .valid.max_access_size = 4,
 };
 
-static N94RegFile *n94_regfile(N94MachineState *s, const char *name, hwaddr base, uint32_t size,
+static S5L8940RegFile *s5l8940_regfile(S5L8940MachineState *s, const char *name, hwaddr base, uint32_t size,
                                const uint32_t *done, unsigned ndone)
 {
-    N94RegFile *r = g_new0(N94RegFile, 1);
+    S5L8940RegFile *r = g_new0(S5L8940RegFile, 1);
 
     r->nregs = size / 4;
     r->regs = g_new0(uint32_t, r->nregs);
 
     memcpy(r->done_mask, done, MIN(ndone, ARRAY_SIZE(r->done_mask)) * sizeof(uint32_t));
-    memory_region_init_io(&r->mr, OBJECT(s), strcmp(name, "n94.dwi") ? &n94_regfile_ops : &n94_dwi_ops, r,
+    memory_region_init_io(&r->mr, OBJECT(s), strcmp(name, "s5l8940.dwi") ? &s5l8940_regfile_ops : &s5l8940_dwi_ops, r,
                           name, size);
     memory_region_add_subregion(get_system_memory(), base, &r->mr);
-    vmstate_register_any(NULL, &vmstate_n94_regfile, r);
+    vmstate_register_any(NULL, &vmstate_s5l8940_regfile, r);
     return r;
 }
 
-static const MemoryRegionOps n94_sac_ops = {
-    .read = n94_sac_read,
-    .write = n94_sac_write,
+static const MemoryRegionOps s5l8940_sac_ops = {
+    .read = s5l8940_sac_read,
+    .write = s5l8940_sac_write,
     .endianness = DEVICE_LITTLE_ENDIAN,
     .valid.min_access_size = 4,
     .valid.max_access_size = 4,
@@ -596,7 +690,7 @@ static const MemoryRegionOps n94_sac_ops = {
  * end, contrib/gles-public, run by hw/arm/gles-host.c on its own GL thread), the pasteboard, guest
  * packages (hw/arm/guest-package.c) and the guest agent (it_agent: the shell, typing, the clock).
  */
-static int n94_agent_copy(void *opaque, uint32_t address, uint8_t *data, size_t length, bool write)
+static int s5l8940_agent_copy(void *opaque, uint32_t address, uint8_t *data, size_t length, bool write)
 {
     if (length && length - 1 > UINT32_MAX - address) {
         return -1;
@@ -604,10 +698,10 @@ static int n94_agent_copy(void *opaque, uint32_t address, uint8_t *data, size_t 
     return cpu_memory_rw_debug(opaque, address, data, length, write);
 }
 
-static void n94_qemu_call(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+static void s5l8940_qemu_call(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
 {
     CPUState *cs = env_cpu(env);
-    N94MachineState *s = N94_MACHINE(qdev_get_machine());
+    S5L8940MachineState *s = S5L8940_MACHINE(qdev_get_machine());
     qemu_call_t q;
     int32_t err = 0;
     bool bql;
@@ -643,7 +737,7 @@ static void n94_qemu_call(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t val
         }
         q.retval = ipod_agent_call(s->agent, q.call_number, q.args.ag.token, q.args.ag.buffer_guest_ptr,
                                    q.args.ag.offset, q.args.ag.length, qemu_clock_get_ms(QEMU_CLOCK_REALTIME),
-                                   candidate, n94_agent_copy, cs);
+                                   candidate, s5l8940_agent_copy, cs);
         err = q.retval < 0 ? EINVAL : 0;
         break;
     }
@@ -660,13 +754,13 @@ out:
     }
 }
 
-static const ARMCPRegInfo n94_cp_reginfo[] = {
+static const ARMCPRegInfo s5l8940_cp_reginfo[] = {
     { .name = "QEMU_CALL", .cp = 15, .opc1 = 3, .crn = 15, .crm = 15,
       .opc2 = 0, .access = PL0_RW, .state = ARM_CP_STATE_AA32,
       /* Not ARM_CP_IO: the handler takes the BQL for the calls that need it. */
       .type = ARM_CP_NO_RAW | ARM_CP_RAISES_EXC, /* gles_guest_rw */
       .readfn = qemu_call_status,
-      .writefn = n94_qemu_call },
+      .writefn = s5l8940_qemu_call },
 };
 
 /*
@@ -674,12 +768,12 @@ static const ARMCPRegInfo n94_cp_reginfo[] = {
  * kernel has copied its exception vectors (its reset handler takes the secondary from there), in
  * SVC mode with the MMU off, as a core leaving reset on the A5; or powers off.
  */
-static void n94_core_enable(void *opaque, int n, int level)
+static void s5l8940_core_enable(void *opaque, int n, int level)
 {
-    N94MachineState *s = opaque;
+    S5L8940MachineState *s = opaque;
     int ret;
 
-    if (n == 0 || n >= N94_MAX_CPUS || !s->cpus[n]) {
+    if (n == 0 || n >= S5L8940_MAX_CPUS || !s->cpus[n]) {
         return;
     }
     if (level) {
@@ -689,14 +783,14 @@ static void n94_core_enable(void *opaque, int n, int level)
     }
     if (ret != QEMU_ARM_POWERCTL_RET_SUCCESS && ret != QEMU_ARM_POWERCTL_ALREADY_ON &&
         ret != QEMU_ARM_POWERCTL_IS_OFF) {
-        warn_report("n94: cpu%d power %s failed (%d)", n, level ? "on" : "off", ret);
+        warn_report("s5l8940: cpu%d power %s failed (%d)", n, level ? "on" : "off", ret);
     }
 }
 
 /* What the board itself holds; its devices and register files describe their own. */
-static int n94_post_load(void *opaque, int version_id)
+static int s5l8940_post_load(void *opaque, int version_id)
 {
-    N94MachineState *s = opaque;
+    S5L8940MachineState *s = opaque;
 
     if (s->display && s->backlight_level) {
         s5l8930_display_set_backlight(s->display, (s->backlight_level * 255 + 0x3ff) / 0x7ff);
@@ -704,39 +798,57 @@ static int n94_post_load(void *opaque, int version_id)
     return 0;
 }
 
-static const VMStateDescription vmstate_n94 = {
-    .name = "n94",
+static const VMStateDescription vmstate_s5l8940 = {
+    .name = "s5l8940",
     .version_id = 1,
     .minimum_version_id = 1,
-    .post_load = n94_post_load,
+    .post_load = s5l8940_post_load,
     .fields = (const VMStateField[]) {
-        VMSTATE_UINT32_ARRAY(sac_regs, N94MachineState, 0x40),
-        VMSTATE_UINT32(backlight_level, N94MachineState),
-        VMSTATE_BOOL(ring_silent, N94MachineState),
+        VMSTATE_UINT32_ARRAY(sac_regs, S5L8940MachineState, 0x40),
+        VMSTATE_UINT32(backlight_level, S5L8940MachineState),
+        VMSTATE_BOOL(ring_silent, S5L8940MachineState),
         VMSTATE_END_OF_LIST()
     }
 };
 
 /*
- * Wi-Fi: a BCM4330 B2 on the EHCI's port 3 (hw/arm/bcm43xx_usb.c), its firmware half the SDIO dongle's. The
- * module's strings (chip, then board) pick AppleBCMWLAN's "N94 UNO3 - 4330b2 - Murata". Frames go to -netdev ...,id=wifi0; without
+ * The Wi-Fi chip's firmware half, the board's chip as the SDIO dongle model. Frames go to -netdev ...,id=wifi0; without
  * one the chip is there with no network behind it.
  */
-static void n94_add_wifi(N94MachineState *s, DeviceState *ehci)
+static IPodTouchSDIOState *s5l8940_wifi_chip(S5L8940MachineState *s)
 {
-    BCMSDIOChip chip = {
-        .manfid = 0x02d0, .prodid = 0x4330,
-        .vers1 = { "s=B2", "P=N94 V=m" },
-        .no_common_funce = true,
-        .fw_version = "wl0: Oct  5 2012 17:36:03 version 5.90.100.5",
-    };
+    BCMSDIOChip chip = s->board->wifi;
     IPodTouchSDIOState *dongle = IPOD_TOUCH_SDIO(qdev_new(TYPE_IPOD_TOUCH_SDIO));
-    DeviceState *wifi = qdev_new(TYPE_BCM43XX_USB);
 
     memcpy(chip.mac, s->wifi_mac, sizeof(chip.mac));
     ipod_touch_sdio_set_chip(dongle, &chip);
+    dongle->card_present = !s->board->wifi_on_usb;
     sysbus_realize_and_unref(SYS_BUS_DEVICE(dongle), &error_fatal);
     ipod_touch_sdio_setup_net(dongle);
+    return dongle;
+}
+
+/* The chip as an SDIO card (DT arm-io/sdio), as on the A4 boards: behind the SDHC and the IOP's SDIO task. */
+static DeviceState *s5l8940_add_sdio_wifi(S5L8940MachineState *s)
+{
+    IPodTouchSDIOState *card = s5l8940_wifi_chip(s);
+    DeviceState *sdio = qdev_new(TYPE_S5L8930_SDIO);
+    SysBusDevice *sbd = SYS_BUS_DEVICE(sdio);
+
+    object_property_set_link(OBJECT(sdio), "card", OBJECT(card), &error_fatal);
+    qdev_prop_set_uint32(sdio, "dram-base", S5L8940_DRAM_BASE);
+    sysbus_realize_and_unref(sbd, &error_fatal);
+    sysbus_mmio_map(sbd, 0, S5L8940_SDIO_BASE);
+    sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_SDIO));
+    sysbus_connect_irq(SYS_BUS_DEVICE(card), 0, qdev_get_gpio_in(sdio, 0));
+    return sdio;
+}
+
+/* The chip on the EHCI's port 3 (hw/arm/bcm43xx_usb.c). */
+static void s5l8940_add_usb_wifi(S5L8940MachineState *s, DeviceState *ehci)
+{
+    IPodTouchSDIOState *dongle = s5l8940_wifi_chip(s);
+    DeviceState *wifi = qdev_new(TYPE_BCM43XX_USB);
 
     object_property_set_link(OBJECT(wifi), "dongle", OBJECT(dongle), &error_abort);
     qdev_prop_set_string(wifi, "port", "3");
@@ -747,9 +859,9 @@ static void n94_add_wifi(N94MachineState *s, DeviceState *ehci)
     qdev_connect_gpio_out_named(wifi, "device-ready", 0, qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(0x307)));
 }
 
-static void n94_init(MachineState *machine)
+static void s5l8940_init(MachineState *machine)
 {
-    N94MachineState *s = N94_MACHINE(machine);
+    S5L8940MachineState *s = S5L8940_MACHINE(machine);
     MemoryRegion *sysmem = get_system_memory();
     Object *cpuobj;
     DeviceState *dev, *dart_nrt;
@@ -757,9 +869,10 @@ static void n94_init(MachineState *machine)
     int i;
 
     if (!s->kboot_path) {
-        error_report("n94: kboot= is required");
+        error_report("s5l8940: kboot= is required");
         exit(1);
     }
+    s->board = S5L8940_MACHINE_GET_CLASS(s)->board;
 
     /*
      * The Cortex-A9s, -smp 1 or 2. cpu1 comes out of reset powered off, as on the
@@ -778,19 +891,19 @@ static void n94_init(MachineState *machine)
         }
         object_property_set_bool(cpuobj, "start-powered-off", i > 0, &error_fatal);
         object_property_set_bool(cpuobj, "realized", true, &error_fatal);
-        define_arm_cp_regs(s->cpus[i], n94_cp_reginfo);
+        define_arm_cp_regs(s->cpus[i], s5l8940_cp_reginfo);
         object_unref(cpuobj);
     }
     s->cpu = s->cpus[0];
 
-    memory_region_init_ram(&s->dram, NULL, "n94.dram", S5L8940_DRAM_SIZE, &error_fatal);
+    memory_region_init_ram(&s->dram, NULL, "s5l8940.dram", S5L8940_DRAM_SIZE, &error_fatal);
     memory_region_add_subregion(sysmem, S5L8940_DRAM_BASE, &s->dram);
     /*
      * PA 0 is DRAM's first page, as on the A4 boards (ipad1.c): the 6.x
      * kernel ml_io_maps PA 0 and copies its exception vectors there for a
      * core reset to land on; without a page here the copy aborts.
      */
-    memory_region_init_alias(&s->dram_lo, NULL, "n94.dram-lo", &s->dram, 0, 0x1000);
+    memory_region_init_alias(&s->dram_lo, NULL, "s5l8940.dram-lo", &s->dram, 0, 0x1000);
     memory_region_add_subregion(sysmem, 0, &s->dram_lo);
 
     /*
@@ -801,13 +914,13 @@ static void n94_init(MachineState *machine)
 
     /* The L2C-310 the kernel's platform_cache function sets up, and its second window. */
     sysbus_create_simple("l2x0", S5L8940_PL310_BASE, NULL);
-    s->pl310_cif = n94_regfile(s, "n94.pl310-cif", S5L8940_PL310_AUX_BASE, 0x2000, NULL, 0);
-    s->armio[0] = n94_regfile(s, "n94.arm-io0", S5L8940_ARMIO_BASE(0), 0x1000, NULL, 0);
-    s->armio[1] = n94_regfile(s, "n94.arm-io1", S5L8940_ARMIO_BASE(1), 0x1000, NULL, 0);
+    s->pl310_cif = s5l8940_regfile(s, "s5l8940.pl310-cif", S5L8940_PL310_AUX_BASE, 0x2000, NULL, 0);
+    s->armio[0] = s5l8940_regfile(s, "s5l8940.arm-io0", S5L8940_ARMIO_BASE(0), 0x1000, NULL, 0);
+    s->armio[1] = s5l8940_regfile(s, "s5l8940.arm-io1", S5L8940_ARMIO_BASE(1), 0x1000, NULL, 0);
     {
         static const uint32_t dwi_done[] = { 0x10, 1, 0x20, 1, 0x40, 1 };
 
-        s->dwi = n94_regfile(s, "n94.dwi", S5L8940_DWI_BASE, 0x1000, dwi_done, ARRAY_SIZE(dwi_done));
+        s->dwi = s5l8940_regfile(s, "s5l8940.dwi", S5L8940_DWI_BASE, 0x1000, dwi_done, ARRAY_SIZE(dwi_done));
     }
 
     dev = qdev_new(TYPE_S5L8940_AIC);
@@ -830,17 +943,17 @@ static void n94_init(MachineState *machine)
     dev = qdev_new(TYPE_S5L8930_PMGR);
     s->pmgr = dev;
     sbd = SYS_BUS_DEVICE(dev);
-    qdev_prop_set_uint8(dev, "board-id", 0x08);     /* N94AP */
+    qdev_prop_set_uint8(dev, "board-id", s->board->board_id);
     qdev_prop_set_uint32(dev, "gates", 0x78);       /* the kernel polls gate 0x44 and pulses 0x5c */
     qdev_prop_set_bit(dev, "clkcfg-hi", true);      /* clock configs at 0x200-0x300 too */
-    qdev_prop_set_uint32(dev, "cores", N94_MAX_CPUS);
+    qdev_prop_set_uint32(dev, "cores", S5L8940_MAX_CPUS);
     qdev_prop_set_bit(dev, "a5", true);             /* the A5's watchdog (+0x3020) and registers */
     sysbus_realize_and_unref(sbd, &error_fatal);
     sysbus_mmio_map(sbd, 0, S5L8940_PMGR_BASE);
-    sysbus_connect_irq(sbd, 2, n94_irq(s, S5L8940_IRQ_WDT));
-    for (i = 0; i < N94_MAX_CPUS; i++) {
+    sysbus_connect_irq(sbd, 2, s5l8940_irq(s, S5L8940_IRQ_WDT));
+    for (i = 0; i < S5L8940_MAX_CPUS; i++) {
         qdev_connect_gpio_out_named(dev, "core-enable", i,
-                                    qemu_allocate_irq(n94_core_enable, s, i));
+                                    qemu_allocate_irq(s5l8940_core_enable, s, i));
     }
 
     dev = qdev_new(TYPE_S5L8930_GPIO);
@@ -850,14 +963,16 @@ static void n94_init(MachineState *machine)
     qdev_prop_set_uint32(dev, "int-groups", S5L8940_GPIO_INT_GROUPS);
     sysbus_realize_and_unref(sbd, &error_fatal);
     sysbus_mmio_map(sbd, 0, S5L8940_GPIO_BASE);
-    sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_GPIO));
+    sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_GPIO));
     /*
-     * The HSIC radios' DEVICE_READY inputs (DT usb-ehci/hsic-baseband function-device_ready 0x201,
+     * The 4S's HSIC radios' DEVICE_READY inputs (DT usb-ehci/hsic-baseband function-device_ready 0x201,
      * usb-ehci/wlan 0x307) rest low: there's no baseband, and the Wi-Fi chip raises its own once it's up.
      */
-    s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x201), false);
-    s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x307), false);
-    n94_apply_ring_switch(s);
+    if (s->board->wifi_on_usb) {
+        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x201), false);
+        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x307), false);
+    }
+    s5l8940_apply_ring_switch(s);
 
     /*
      * CDMA with its AES filter: the A4 model at the A5's addresses (same layout,
@@ -877,7 +992,7 @@ static void n94_init(MachineState *machine)
     sysbus_mmio_map(sbd, 0, S5L8940_CDMA_BASE);
     sysbus_mmio_map(sbd, 1, S5L8940_AES_BASE);
     for (i = 1; i < S5L8930_CDMA_CHANNELS; i++) {
-        sysbus_connect_irq(sbd, i, n94_irq(s, S5L8940_IRQ_CDMA(i)));
+        sysbus_connect_irq(sbd, i, s5l8940_irq(s, S5L8940_IRQ_CDMA(i)));
     }
 
     /*
@@ -893,6 +1008,9 @@ static void n94_init(MachineState *machine)
     }
     if (s->nand_overlay) {
         qdev_prop_set_string(dev, "nand-overlay", s->nand_overlay);
+    }
+    if (!s->board->wifi_on_usb) {
+        object_property_set_link(OBJECT(dev), "sdio", OBJECT(s5l8940_add_sdio_wifi(s)), &error_abort);
     }
     sbd = SYS_BUS_DEVICE(dev);
     sysbus_realize_and_unref(sbd, &error_fatal);
@@ -913,7 +1031,7 @@ static void n94_init(MachineState *machine)
     sysbus_mmio_map(sbd, 2, S5L8940_AE2_PWR_BASE);
     sysbus_mmio_map(sbd, 3, S5L8940_AE2_CFG_BASE);
     sysbus_mmio_map(sbd, 4, S5L8940_AE2_SRAM_BASE);
-    sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_AE2));
+    sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_AE2));
 
     /*
      * I2S0-3, the A4's Samsung block (hw/arm/s5l8930_i2s.c) at the A5's bases (i2s-version 3).
@@ -935,25 +1053,9 @@ static void n94_init(MachineState *machine)
         sysbus_mmio_map(sbd, 0, S5L8940_I2S_BASE(i));
     }
 
-    /*
-     * I2C controllers (i2c,s5l8940x; hw/arm/s5l8940_i2c.c) and the DT's slaves.
-     * The PMU driver's first read of the D1881 at 0x74 timing out on an
-     * unimplemented block was a kernel panic, and with the bus there but
-     * empty it retried the read forever. The other parts reuse the A4 boards'
-     * models for the same chips (the codec driver never checks its ID).
-     */
+    /* I2C controllers (i2c,s5l8940x; hw/arm/s5l8940_i2c.c) and the board's slaves. */
     {
-        static const struct {
-            uint8_t bus, addr;
-            const char *type;
-        } slaves[] = {
-            { 0, 0x74, TYPE_S5L8940_D1881 },     /* pmu,d1881 */
-            { 0, 0x4a, TYPE_CS42L63 },            /* audio-control,cs42l63: a MAP register file */
-            { 1, 0x49, TYPE_S5L8930_TSL2581 },    /* als,tsl2581 */
-            { 1, 0x0d, TYPE_S5L8930_AK8975 },     /* compass,akm8975b */
-            { 2, 0x19, TYPE_LIS302DL },           /* accelerometer,lis331dlh */
-            { 2, 0x6a, TYPE_S5L8930_L3G4200D },   /* gyro,ap3gdl */
-        };
+        const S5L8940I2CDevice *slaves = s->board->i2c;
         I2CBus *bus[3];
 
         for (i = 0; i < 3; i++) {
@@ -961,36 +1063,36 @@ static void n94_init(MachineState *machine)
             sbd = SYS_BUS_DEVICE(dev);
             sysbus_realize_and_unref(sbd, &error_fatal);
             sysbus_mmio_map(sbd, 0, S5L8940_I2C_BASE(i));
-            sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_I2C(i)));
+            sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_I2C(i)));
             bus[i] = I2C_BUS(qdev_get_child_bus(dev, "i2c"));
         }
-        for (i = 0; i < ARRAY_SIZE(slaves); i++) {
+        for (i = 0; i < ARRAY_SIZE(s->board->i2c) && slaves[i].type; i++) {
             I2CSlave *slave = i2c_slave_new(slaves[i].type, slaves[i].addr);
 
             if (!strcmp(slaves[i].type, TYPE_LIS302DL)) {
                 s->accel = LIS302DL(slave);
                 object_property_add_child(OBJECT(machine), "accelerometer", OBJECT(slave));   /* orientation */
                 qdev_prop_set_uint8(DEVICE(slave), "whoami", 0x32);   /* LIS331DLH */
-                /*
-                 * The mount is the DT's orientation property (ios_dt_mount): the 4S's accelerometer has
-                 * {0xff, 0xff00, 0xff0000}, -1 on each axis, and the gyro {0xff, 0xff00, 0x10000}.
-                 */
-                qdev_prop_set_string(DEVICE(slave), "dt-orientation", "ff00000000ff00000000ff00");
+                qdev_prop_set_string(DEVICE(slave), "dt-orientation", s->board->accel_dt);
             }
             if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D)) {
-                qdev_prop_set_string(DEVICE(slave), "dt-orientation", "ff00000000ff000000000100");
+                qdev_prop_set_string(DEVICE(slave), "dt-orientation", s->board->gyro_dt);
                 if (s->accel) {
                     /* the gyro sees each attitude change as a turn, as ipad1.c's (made after the accelerometer) */
                     s->accel->motion = true;
                 }
             }
             i2c_slave_realize_and_unref(slave, bus[slaves[i].bus], &error_fatal);
+            if (!strcmp(slaves[i].type, TYPE_LIS302DL)) {
+                lis302dl_apply_orientation(s->accel, 1);     /* upright; its init ran before the mount was set */
+            }
             if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D) && s->accel) {
                 s5l8930_l3g_set_accel(DEVICE(slave), s->accel);
             }
-            if (!strcmp(slaves[i].type, TYPE_S5L8940_D1881)) {
+            if (object_dynamic_cast(OBJECT(slave), TYPE_S5L8940_PMU)) {
                 s->pmu = OBJECT(slave);
-                n94_battery_update(s);
+                object_property_set_uint(s->pmu, "gpio-levels", s->board->pmu_gpio_levels, &error_abort);
+                s5l8940_battery_update(s);
                 /* the PMU interrupts on GPIO 0x0d, active low (DT pmu interrupts {0xd, 1}) */
                 qdev_connect_gpio_out(DEVICE(slave), 0,
                                       qemu_irq_invert(qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(0x00d))));
@@ -1014,7 +1116,7 @@ static void n94_init(MachineState *machine)
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_USB_PHY_BASE);
 
-        dev = ipod_touch_init_usb_otg(n94_irq(s, S5L8940_IRQ_USB_OTG), hwcfg);
+        dev = ipod_touch_init_usb_otg(s5l8940_irq(s, S5L8940_IRQ_USB_OTG), hwcfg);
         s->usb_otg = S5L8900USBOTG(dev);
         synopsys_usb_set_tcp_addr(s->usb_otg, s->usb_tcp_addr);
         s->usb_otg->builtin_host = !s->usb_otg->server_host && !getenv("IT_USB_TCP");
@@ -1027,10 +1129,12 @@ static void n94_init(MachineState *machine)
         sbd = SYS_BUS_DEVICE(dev);
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_USB_EHCI_BASE);
-        sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_USB_EHCI));
-        memory_region_init_ram(&s->usb_sram, NULL, "n94.usb-sram", S5L8940_USB_SRAM_SIZE, &error_fatal);
+        sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_USB_EHCI));
+        memory_region_init_ram(&s->usb_sram, NULL, "s5l8940.usb-sram", S5L8940_USB_SRAM_SIZE, &error_fatal);
         memory_region_add_subregion(sysmem, S5L8940_USB_SRAM_BASE, &s->usb_sram);
-        n94_add_wifi(s, dev);
+        if (s->board->wifi_on_usb) {
+            s5l8940_add_usb_wifi(s, dev);
+        }
 
         for (i = 0; i < 2; i++) {
             dev = qdev_new(TYPE_SYSBUS_OHCI);
@@ -1038,7 +1142,7 @@ static void n94_init(MachineState *machine)
             sbd = SYS_BUS_DEVICE(dev);
             sysbus_realize_and_unref(sbd, &error_fatal);
             sysbus_mmio_map(sbd, 0, i ? S5L8940_USB_OHCI1_BASE : S5L8940_USB_OHCI0_BASE);
-            sysbus_connect_irq(sbd, 0, n94_irq(s, i ? S5L8940_IRQ_USB_OHCI1 : S5L8940_IRQ_USB_OHCI0));
+            sysbus_connect_irq(sbd, 0, s5l8940_irq(s, i ? S5L8940_IRQ_USB_OHCI1 : S5L8940_IRQ_USB_OHCI0));
         }
     }
 
@@ -1057,8 +1161,8 @@ static void n94_init(MachineState *machine)
     {
         uint32_t fb_base = 0x9f700000, fb_w = 640, fb_h = 960;
 
-        if (!n94_kboot_video(s->kboot_path, &fb_base, &fb_w, &fb_h)) {
-            warn_report("n94: no Video in the kboot bundle's boot_args, assuming 640x960 at 0x9f700000");
+        if (!s5l8940_kboot_video(s->kboot_path, &fb_base, &fb_w, &fb_h)) {
+            warn_report("s5l8940: no Video in the kboot bundle's boot_args, assuming 640x960 at 0x9f700000");
         }
         dev = qdev_new(TYPE_S5L8930_DISPLAY);
         s->display = dev;
@@ -1074,9 +1178,9 @@ static void n94_init(MachineState *machine)
         sysbus_mmio_map(sbd, 3, S5L8940_RGBOUT_BASE);
         sysbus_mmio_map(sbd, 4, S5L8940_TVOUT_BASE);
         sysbus_mmio_map(sbd, 5, S5L8940_RGBOUT2_BASE);
-        sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_DISP_PIPE0));
-        sysbus_connect_irq(sbd, 1, n94_irq(s, S5L8940_IRQ_CLCD));
-        sysbus_connect_irq(sbd, 2, n94_irq(s, S5L8940_IRQ_RGBOUT_PIPE));
+        sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_DISP_PIPE0));
+        sysbus_connect_irq(sbd, 1, s5l8940_irq(s, S5L8940_IRQ_CLCD));
+        sysbus_connect_irq(sbd, 2, s5l8940_irq(s, S5L8940_IRQ_RGBOUT_PIPE));
 
         /*
          * MIPI-DSIM, the Samsung IP the A4 boards share with the iPod, with the
@@ -1090,8 +1194,8 @@ static void n94_init(MachineState *machine)
         sbd = SYS_BUS_DEVICE(dev);
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_DSIM_BASE);
-        sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_DSIM));
-        memory_region_init_io(&s->sac, OBJECT(s), &n94_sac_ops, s->sac_regs, "n94.sac",
+        sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_DSIM));
+        memory_region_init_io(&s->sac, OBJECT(s), &s5l8940_sac_ops, s->sac_regs, "s5l8940.sac",
                               sizeof(s->sac_regs));
         memory_region_add_subregion(sysmem, S5L8940_SAC_BASE, &s->sac);
 
@@ -1103,14 +1207,14 @@ static void n94_init(MachineState *machine)
          * The CLCD's third window (clcd reg[2], 0x39300000, 0x1000): AppleH4PCLCD zeroes some thirty words of it
          * and reads them back around the panel's power states. A register file.
          */
-        n94_regfile(s, "n94.clcd-aux", S5L8940_CLCD_AUX_BASE, 0x1000, NULL, 0);
+        s5l8940_regfile(s, "s5l8940.clcd-aux", S5L8940_CLCD_AUX_BASE, 0x1000, NULL, 0);
 
         /*
          * The i2s-switch (i2s-switch,s5l8940x; AppleAE2MCA): the routes between the I2S ports, the codec,
          * Highland Park and the baseband, which the AP computes and writes (+0x00..+0x3c). A register file:
          * the PCM itself goes from i2s0's FIFO to the host whatever the routes say.
          */
-        n94_regfile(s, "n94.i2s-switch", S5L8940_I2S_SWITCH_BASE, 0x1000, NULL, 0);
+        s5l8940_regfile(s, "s5l8940.i2s-switch", S5L8940_I2S_SWITCH_BASE, 0x1000, NULL, 0);
 
         /*
          * The two M2 scalers (scaler,s5l8940x|s5l8720x; AppleM2ScalerCSCDriver) and the JPEG codec
@@ -1121,21 +1225,20 @@ static void n94_init(MachineState *machine)
          */
         for (i = 0; i < 2; i++) {
             DeviceState *scaler = sysbus_create_simple("ipodtouch.scaler", S5L8940_SCALER_BASE(i),
-                                                       n94_irq(s, S5L8940_IRQ_SCALER(i)));
+                                                       s5l8940_irq(s, S5L8940_IRQ_SCALER(i)));
 
-            ipod_scaler_set_iommu(scaler, n94_dart_nrt_scaler_xlate, dart_nrt, 2 + i);
+            ipod_scaler_set_iommu(scaler, s5l8940_dart_nrt_scaler_xlate, dart_nrt, 2 + i);
             ipod_scaler_set_version(scaler, 0x20007);
         }
-        dev = sysbus_create_simple("s5l8920.jpeg", S5L8940_JPEG_BASE, n94_irq(s, S5L8940_IRQ_JPEG));
-        s5l8920_jpeg_set_iommu(dev, n94_dart_nrt_jpeg_xlate, dart_nrt);
+        dev = sysbus_create_simple("s5l8920.jpeg", S5L8940_JPEG_BASE, s5l8940_irq(s, S5L8940_IRQ_JPEG));
+        s5l8920_jpeg_set_iommu(dev, s5l8940_dart_nrt_jpeg_xlate, dart_nrt);
     }
 
     /*
      * spi1 and the multitouch digitizer on it: the A4 SPI block (AppleSamsungSPI drives the same
-     * Samsung IP) and the N1 model the N90 and N81 use, with the N94's sensor profile. The kernel
-     * sends N94.mtprops' N1F56 firmware (56264 bytes) in one CDMA burst into TXDATA, so the TX FIFO
-     * holds 64 KiB. ATN interrupts on GPIO 0x15; its reset (0x407) and the PMU's LDOs are not
-     * modeled (the digitizer is always powered).
+     * Samsung IP) and the multitouch model with the board's sensor. The 4S's kernel sends N94.mtprops'
+     * N1F56 firmware (56264 bytes) in one CDMA burst into TXDATA, so the TX FIFO holds 64 KiB. ATN
+     * interrupts on GPIO 0x15; its reset and the PMU's LDOs are not modeled (it is always powered).
      */
     dev = qdev_new(TYPE_IPOD_TOUCH_SPI);
     qdev_prop_set_uint8(dev, "index", 1);
@@ -1144,17 +1247,17 @@ static void n94_init(MachineState *machine)
     sbd = SYS_BUS_DEVICE(dev);
     sysbus_realize_and_unref(sbd, &error_fatal);
     sysbus_mmio_map(sbd, 0, S5L8940_SPI_BASE(1));
-    sysbus_connect_irq(sbd, 0, n94_irq(s, S5L8940_IRQ_SPI(1)));
+    sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_SPI(1)));
     s->mt = IPOD_TOUCH_SPI(dev)->mt;
-    s->mt->profile = &mt_profile_n94;
+    s->mt->profile = s->board->mt_profile;
     qdev_connect_gpio_out_named(DEVICE(s->mt), "atn", 0,
                                 qdev_get_gpio_in(s->gpio, S5L8940_GPIO_MT_ATN));
-    qemu_add_mouse_event_handler(n94_mouse_event, s->mt, 1, "iPhone 4S Touchscreen");
-    qemu_input_handler_register(s->gpio, &n94_kbd_handler);
-    qemu_input_handler_register(s->gpio, &n94_mtt_handler);
+    qemu_add_mouse_event_handler(s5l8940_mouse_event, s, 1, "A5 Touchscreen");
+    qemu_input_handler_register(s->gpio, &s5l8940_kbd_handler);
+    qemu_input_handler_register(s->gpio, &s5l8940_mtt_handler);
 
     /*
-     * Samsung UARTs, the four the N94 device tree has: uart0 is the kernel's
+     * Samsung UARTs, as the device trees have them (the iPad 2 has no uart1): uart0 is the kernel's
      * console (-serial), uart1 its debug port (the second -serial); uart3
      * (Bluetooth HCI) is silent: nothing is attached, as on the fork's A4
      * boards, but the block must exist, or AppleOnboardSerial's rx DMA path
@@ -1166,82 +1269,82 @@ static void n94_init(MachineState *machine)
             continue;
         }
         exynos4210_uart_create(S5L8940_UART_BASE(i), 256, i, i < 2 ? serial_hd(i) : NULL,
-                               n94_irq(s, S5L8940_IRQ_UART(i)), true);
+                               s5l8940_irq(s, S5L8940_IRQ_UART(i)), true);
     }
     /*
      * uart5 carries the battery's gas gauge (DT uart5/gas-gauge, gas-gauge,bq27540|gas-gauge,hdq): the
      * iPhone 4's bq27540 model the n90 board uses (hw/arm/s5l8930_hdq.c), which configd's
      * AppleHDQGasGauge plugin polls over HDQ; that is what SpringBoard's battery shows. A 16-byte FIFO
-     * as the silicon's (ipad1.c has why). Without it the status bar showed the D1881 power source's
-     * one-off estimate from the battery voltage. 1432 mAh, the 4S battery's; the level is the
+     * as the silicon's (ipad1.c has why). Without it the status bar showed the PMU power source's
+     * one-off estimate from the battery voltage. The level is the
      * battery-level property (default 80), charging while the USB host's cable is in (always here).
      */
     s->gauge = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL, &error_abort);
-    s5l8930_hdq_set_capacity(s->gauge, 1432);
+    s5l8930_hdq_set_capacity(s->gauge, s->board->gauge_mah);
     s5l8930_hdq_set_device_type(s->gauge, 0x0540);
     s5l8930_hdq_set_battery(s->gauge, s->battery_level, true);
-    exynos4210_uart_create(S5L8940_UART_BASE(5), 16, 5, s->gauge, n94_irq(s, S5L8940_IRQ_UART(5)), true);
+    exynos4210_uart_create(S5L8940_UART_BASE(5), 16, 5, s->gauge, s5l8940_irq(s, S5L8940_IRQ_UART(5)), true);
 
-    qemu_register_reset(n94_cpu_reset, s);
-    vmstate_register_any(NULL, &vmstate_n94, s);
+    qemu_register_reset(s5l8940_cpu_reset, s);
+    vmstate_register_any(NULL, &vmstate_s5l8940, s);
 }
 
-static char *n94_get_kboot(Object *obj, Error **errp)
+static char *s5l8940_get_kboot(Object *obj, Error **errp)
 {
-    return g_strdup(N94_MACHINE(obj)->kboot_path);
+    return g_strdup(S5L8940_MACHINE(obj)->kboot_path);
 }
 
-static void n94_set_kboot(Object *obj, const char *value, Error **errp)
+static void s5l8940_set_kboot(Object *obj, const char *value, Error **errp)
 {
-    N94MachineState *s = N94_MACHINE(obj);
+    S5L8940MachineState *s = S5L8940_MACHINE(obj);
 
     g_free(s->kboot_path);
     s->kboot_path = g_strdup(value);
 }
 
-static char *n94_get_nand_overlay(Object *obj, Error **errp)
+static char *s5l8940_get_nand_overlay(Object *obj, Error **errp)
 {
-    return g_strdup(N94_MACHINE(obj)->nand_overlay);
+    return g_strdup(S5L8940_MACHINE(obj)->nand_overlay);
 }
 
-static void n94_set_nand_overlay(Object *obj, const char *value, Error **errp)
+static void s5l8940_set_nand_overlay(Object *obj, const char *value, Error **errp)
 {
-    N94MachineState *s = N94_MACHINE(obj);
+    S5L8940MachineState *s = S5L8940_MACHINE(obj);
 
     g_free(s->nand_overlay);
     s->nand_overlay = g_strdup(value);
 }
 
-static char *n94_get_nand(Object *obj, Error **errp)
+static char *s5l8940_get_nand(Object *obj, Error **errp)
 {
-    return g_strdup(N94_MACHINE(obj)->nand_path);
+    return g_strdup(S5L8940_MACHINE(obj)->nand_path);
 }
 
-static void n94_set_nand(Object *obj, const char *value, Error **errp)
+static void s5l8940_set_nand(Object *obj, const char *value, Error **errp)
 {
-    N94MachineState *s = N94_MACHINE(obj);
+    S5L8940MachineState *s = S5L8940_MACHINE(obj);
 
     g_free(s->nand_path);
     s->nand_path = g_strdup(value);
 }
 
 /*
- * The battery's state of charge goes to the gas gauge and to the D1881's battery voltage (ADC mux 4).
+ * The battery's state of charge goes to the gas gauge and to the PMU's battery voltage (ADC mux 4).
  * The level the guest shows (lockdown's BatteryCurrentCapacity, the status bar) is AppleD1881PMUPowerSource's
  * look-up of that voltage, read at boot, in its battery-data curve for the charger node's battery-family 3
- * (the "0003-default" entry of the kext's IOKit personality, 10B329): the voltages below, at 0, 5, 10 ...
+ * (the "0003-default" entry of the kext's IOKit personality, 10B329; the D1946's kext has the same one): the voltages below, at 0, 5, 10 ...
  * 100 %, interpolated from that curve's own points. So the level is set by the voltage at boot; a change at
  * run time reaches the gauge, which configd's AppleHDQGasGauge only reads at start (its firmware version).
  */
-static const uint16_t n94_battery_curve_mv[21] = {
+static const uint16_t s5l8940_battery_curve_mv[21] = {
     3000, 3707, 3747, 3770, 3790, 3800, 3814, 3824, 3838, 3853, 3877,
     3888, 3918, 3947, 3977, 4008, 4037, 4082, 4122, 4150, 4200,
 };
 
-static void n94_battery_update(N94MachineState *s)
+static void s5l8940_battery_update(S5L8940MachineState *s)
 {
     int lo = MIN(s->battery_level / 5, 19), frac = s->battery_level - lo * 5;
-    int mv = n94_battery_curve_mv[lo] + (n94_battery_curve_mv[lo + 1] - n94_battery_curve_mv[lo]) * frac / 5;
+    int mv = s5l8940_battery_curve_mv[lo] + (s5l8940_battery_curve_mv[lo + 1] - s5l8940_battery_curve_mv[lo]) * frac / 5;
 
     if (s->pmu) {
         object_property_set_uint(s->pmu, "vbat-mv", mv, &error_abort);
@@ -1251,16 +1354,16 @@ static void n94_battery_update(N94MachineState *s)
     }
 }
 
-static void n94_get_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+static void s5l8940_get_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
 {
-    int64_t value = N94_MACHINE(obj)->battery_level;
+    int64_t value = S5L8940_MACHINE(obj)->battery_level;
 
     visit_type_int(v, name, &value, errp);
 }
 
-static void n94_set_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+static void s5l8940_set_battery_level(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
 {
-    N94MachineState *s = N94_MACHINE(obj);
+    S5L8940MachineState *s = S5L8940_MACHINE(obj);
     int64_t value;
 
     if (!visit_type_int(v, name, &value, errp)) {
@@ -1271,52 +1374,52 @@ static void n94_set_battery_level(Object *obj, Visitor *v, const char *name, voi
         return;
     }
     s->battery_level = value;
-    n94_battery_update(s);
+    s5l8940_battery_update(s);
 }
 
-static void n94_get_backlight(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
+static void s5l8940_get_backlight(Object *obj, Visitor *v, const char *name, void *opaque, Error **errp)
 {
-    int64_t value = N94_MACHINE(obj)->backlight_level;
+    int64_t value = S5L8940_MACHINE(obj)->backlight_level;
 
     visit_type_int(v, name, &value, errp);
 }
 
-static bool n94_get_ring_switch(Object *obj, Error **errp)
+static bool s5l8940_get_ring_switch(Object *obj, Error **errp)
 {
-    return N94_MACHINE(obj)->ring_silent;
+    return S5L8940_MACHINE(obj)->ring_silent;
 }
 
-static void n94_set_ring_switch(Object *obj, bool value, Error **errp)
+static void s5l8940_set_ring_switch(Object *obj, bool value, Error **errp)
 {
-    N94_MACHINE(obj)->ring_silent = value;
-    n94_apply_ring_switch(N94_MACHINE(obj));
+    S5L8940_MACHINE(obj)->ring_silent = value;
+    s5l8940_apply_ring_switch(S5L8940_MACHINE(obj));
 }
 
-static void n94_instance_init(Object *obj)
+static void s5l8940_instance_init(Object *obj)
 {
     static const uint8_t wifi_mac[6] = { 0x02, 0x00, 0x00, 0x94, 0x00, 0x01 };   /* locally administered */
 
-    memcpy(N94_MACHINE(obj)->wifi_mac, wifi_mac, sizeof(wifi_mac));
-    N94_MACHINE(obj)->battery_level = 80;
-    guest_pb_init(&N94_MACHINE(obj)->pb, obj, "n94");
-    guest_pkg_init(&N94_MACHINE(obj)->pkg, obj);
-    N94_MACHINE(obj)->agent = ipod_agent_new();
-    ipod_agent_publish(N94_MACHINE(obj)->agent);
+    memcpy(S5L8940_MACHINE(obj)->wifi_mac, wifi_mac, sizeof(wifi_mac));
+    S5L8940_MACHINE(obj)->battery_level = 80;
+    guest_pb_init(&S5L8940_MACHINE(obj)->pb, obj, "s5l8940");
+    guest_pkg_init(&S5L8940_MACHINE(obj)->pkg, obj);
+    S5L8940_MACHINE(obj)->agent = ipod_agent_new();
+    ipod_agent_publish(S5L8940_MACHINE(obj)->agent);
 }
 
-static char *n94_get_usb_tcp_addr(Object *obj, Error **errp)
+static char *s5l8940_get_usb_tcp_addr(Object *obj, Error **errp)
 {
-    return g_strdup(N94_MACHINE(obj)->usb_tcp_addr);
+    return g_strdup(S5L8940_MACHINE(obj)->usb_tcp_addr);
 }
 
-static char *n94_get_wifi_mac(Object *obj, Error **errp)
+static char *s5l8940_get_wifi_mac(Object *obj, Error **errp)
 {
-    const uint8_t *m = N94_MACHINE(obj)->wifi_mac;
+    const uint8_t *m = S5L8940_MACHINE(obj)->wifi_mac;
 
     return g_strdup_printf("%02x:%02x:%02x:%02x:%02x:%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
-static void n94_set_wifi_mac(Object *obj, const char *value, Error **errp)
+static void s5l8940_set_wifi_mac(Object *obj, const char *value, Error **errp)
 {
     MACAddr mac;
 
@@ -1324,34 +1427,33 @@ static void n94_set_wifi_mac(Object *obj, const char *value, Error **errp)
         error_setg(errp, "wifi-mac must be a MAC address");
         return;
     }
-    memcpy(N94_MACHINE(obj)->wifi_mac, mac.a, sizeof(mac.a));
+    memcpy(S5L8940_MACHINE(obj)->wifi_mac, mac.a, sizeof(mac.a));
 }
 
-static void n94_set_usb_tcp_addr(Object *obj, const char *value, Error **errp)
+static void s5l8940_set_usb_tcp_addr(Object *obj, const char *value, Error **errp)
 {
-    N94MachineState *s = N94_MACHINE(obj);
+    S5L8940MachineState *s = S5L8940_MACHINE(obj);
 
     g_free(s->usb_tcp_addr);
     s->usb_tcp_addr = g_strdup(value);
 }
 
-static void n94_instance_finalize(Object *obj)
+static void s5l8940_instance_finalize(Object *obj)
 {
     ipod_agent_publish(NULL);
-    ipod_agent_free(N94_MACHINE(obj)->agent);
-    g_free(N94_MACHINE(obj)->kboot_path);
-    g_free(N94_MACHINE(obj)->nand_path);
-    g_free(N94_MACHINE(obj)->nand_overlay);
-    g_free(N94_MACHINE(obj)->usb_tcp_addr);
+    ipod_agent_free(S5L8940_MACHINE(obj)->agent);
+    g_free(S5L8940_MACHINE(obj)->kboot_path);
+    g_free(S5L8940_MACHINE(obj)->nand_path);
+    g_free(S5L8940_MACHINE(obj)->nand_overlay);
+    g_free(S5L8940_MACHINE(obj)->usb_tcp_addr);
 }
 
-static void n94_class_init(ObjectClass *klass, const void *data)
+static void s5l8940_class_init(ObjectClass *klass, const void *data)
 {
     MachineClass *mc = MACHINE_CLASS(klass);
 
-    mc->desc = "iPhone 4S (N94AP, S5L8940X)";
-    mc->init = n94_init;
-    mc->max_cpus = N94_MAX_CPUS;
+    mc->init = s5l8940_init;
+    mc->max_cpus = S5L8940_MAX_CPUS;
     mc->default_cpus = 1;
     mc->default_cpu_type = ARM_CPU_TYPE_NAME("cortex-a9");
     mc->minimum_page_bits = 12;
@@ -1360,46 +1462,72 @@ static void n94_class_init(ObjectClass *klass, const void *data)
     mc->no_floppy = 1;
     mc->no_parallel = 1;
 
-    object_class_property_add_str(klass, "kboot", n94_get_kboot, n94_set_kboot);
+    object_class_property_add_str(klass, "kboot", s5l8940_get_kboot, s5l8940_set_kboot);
     object_class_property_set_description(klass, "kboot",
         "K48KBOOT bundle from tools/ios-prep (required)");
-    object_class_property_add(klass, "battery-level", "int", n94_get_battery_level, n94_set_battery_level,
+    object_class_property_add(klass, "battery-level", "int", s5l8940_get_battery_level, s5l8940_set_battery_level,
                               NULL, NULL);
     object_class_property_set_description(klass, "battery-level",
         "the gas gauge's state of charge, 0-100 (default 80); settable at run time over QMP qom-set");
-    object_class_property_add(klass, "backlight", "int", n94_get_backlight, NULL, NULL, NULL);
+    object_class_property_add(klass, "backlight", "int", s5l8940_get_backlight, NULL, NULL, NULL);
     object_class_property_set_description(klass, "backlight",
         "the panel backlight's level, 0-2047, as iOS last sent it over the DWI (0 until it has)");
-    object_class_property_add_bool(klass, "ring-switch", n94_get_ring_switch, n94_set_ring_switch);
+    object_class_property_add_bool(klass, "ring-switch", s5l8940_get_ring_switch, s5l8940_set_ring_switch);
     object_class_property_set_description(klass, "ring-switch",
         "the ring/silent side switch at silent (default off: ring); settable at run time, Cmd+M flips it");
-    object_class_property_add_str(klass, "nand", n94_get_nand, n94_set_nand);
-    object_class_property_add_str(klass, "wifi-mac", n94_get_wifi_mac, n94_set_wifi_mac);
+    object_class_property_add_str(klass, "nand", s5l8940_get_nand, s5l8940_set_nand);
+    object_class_property_add_str(klass, "wifi-mac", s5l8940_get_wifi_mac, s5l8940_set_wifi_mac);
     object_class_property_set_description(klass, "wifi-mac", "the Wi-Fi chip's MAC address");
-    object_class_property_add_str(klass, "usb-tcp-addr", n94_get_usb_tcp_addr, n94_set_usb_tcp_addr);
+    object_class_property_add_str(klass, "usb-tcp-addr", s5l8940_get_usb_tcp_addr, s5l8940_set_usb_tcp_addr);
     object_class_property_set_description(klass, "usb-tcp-addr",
         "the host's usbmux bridge, host:port (tools/dev/usbmux_bridge.py; default port 1235); unset = "
         "IT_USB_TCP, else the built-in host that only enumerates");
     object_class_property_set_description(klass, "nand",
         "PPN page-store directory (geometry.json + ch<n>-ce<m>.pages, tools/ios-prep nand); blank chips if unset");
-    object_class_property_add_str(klass, "nand-overlay", n94_get_nand_overlay, n94_set_nand_overlay);
+    object_class_property_add_str(klass, "nand-overlay", s5l8940_get_nand_overlay, s5l8940_set_nand_overlay);
     object_class_property_set_description(klass, "nand-overlay",
         "a directory for the guest's writes: nand= is then only read (s5l8940_iop.c)");
 }
 
-static const TypeInfo n94_machine_info = {
-    .name = TYPE_N94_MACHINE,
+static const TypeInfo s5l8940_machine_info = {
+    .name = TYPE_S5L8940_MACHINE,
     .parent = TYPE_MACHINE,
+    .abstract = true,
+    .class_size = sizeof(S5L8940MachineClass),
     .interfaces = arm_machine_interfaces,
-    .instance_size = sizeof(N94MachineState),
-    .instance_init = n94_instance_init,
-    .instance_finalize = n94_instance_finalize,
-    .class_init = n94_class_init,
+    .instance_size = sizeof(S5L8940MachineState),
+    .instance_init = s5l8940_instance_init,
+    .instance_finalize = s5l8940_instance_finalize,
+    .class_init = s5l8940_class_init,
 };
 
-static void n94_machine_types(void)
+/* One machine type per board. */
+static void s5l8940_board_class_init(ObjectClass *klass, const void *data)
 {
-    type_register_static(&n94_machine_info);
+    const S5L8940Board *board = data;
+
+    MACHINE_CLASS(klass)->desc = board->desc;
+    S5L8940_MACHINE_CLASS(klass)->board = board;
 }
 
-type_init(n94_machine_types)
+static const TypeInfo s5l8940_board_types[] = {
+    {
+        .name = MACHINE_TYPE_NAME("iPhone-4S"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_n94,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-2"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_k93,
+    },
+};
+
+static void s5l8940_machine_types(void)
+{
+    type_register_static(&s5l8940_machine_info);
+    type_register_static_array(s5l8940_board_types, ARRAY_SIZE(s5l8940_board_types));
+}
+
+type_init(s5l8940_machine_types)

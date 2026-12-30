@@ -32,5 +32,8 @@ refs = pickle.load(open(p + ".refs", "rb")) if os.path.exists(p + ".refs") else 
 at = lambda f: next((f - fo + va for n, va, vs, fo, fs in segs if fo <= f < fo + fs), 0)
 for w in sys.argv[2:]:
     if w[0] == "=": hits = [(int(w[1:], 16), w)]
-    else: hits = [(at(m.start()), m.group().decode("latin1")) for m in re.finditer(rb"[\x20-\x7e\t\n]*" + re.escape(w.encode()) + rb"[\x20-\x7e\t\n]*", b)][:12]
+    else:
+        hits = []; i = b.find(w.encode())   # each string holding the text (not a regular expression: the kernel's XML makes one crawl)
+        while i >= 0 and len(hits) < 12:
+            z = b.find(b"\0", i); a = b.rfind(b"\0", 0, i) + 1; hits.append((at(a), b[a:z].decode("latin1"))); i = b.find(w.encode(), z)
     for a, t in hits: print("%x %r <- %s" % (a, t[:90], " ".join("%x" % r for r in refs.get(a, []))))

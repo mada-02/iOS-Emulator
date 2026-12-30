@@ -79,6 +79,7 @@
 #include "hw/core/irq.h"
 #include "hw/core/sysbus.h"
 #include "hw/core/qdev-properties.h"
+#include "hw/arm/s5l8930.h"
 #include "hw/arm/s5l8940.h"
 #include "system/address-spaces.h"
 #include "system/block-backend.h"
@@ -199,6 +200,7 @@ struct S5L8940IOPState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
     DeviceState *aic;
+    DeviceState *sdio;          /* "sdio": ring 3 goes here (s5l8930_sdio.c); NULL = no card */
     uint32_t ap_vector;
     uint32_t window_offset;     /* IOP address - AP physical address of DRAM */
     char *nand_dir;
@@ -707,7 +709,7 @@ static void nand_open_store(S5L8940IOPState *s, Error **errp)
 
 /*
  * markers.json: {"format": "iphonemu-markers-v1", "magic": <16 chars>, "check":
- * u32, "block": 4096, "sources": [{"path": <file>, "bytes": n}, ...]}. A
+ * u32, "block": <the logical page>, "sources": [{"path": <file>, "bytes": n}, ...]}. A
  * relative path is relative to the store directory. No file: no markers.
  */
 static void nand_open_markers(S5L8940IOPState *s, Error **errp)
@@ -1360,7 +1362,15 @@ static void iop_sdio_command(S5L8940IOPState *s, hwaddr item)
 {
     uint32_t op = iop_ldl(item + CMD_OPCODE);
 
-    /* No SDIO device behind the A5 IOP on the N94 (its Wi-Fi is HSIC USB). */
+    /* The A4's commands (k93 10B329 AppleIOPSDIO 0x80ac5570, 0x80ac5760). The 4S has no card: its Wi-Fi is on USB. */
+    if (s->sdio && op != SDIO_OP_PING) {
+        uint8_t cmd[S5L8930_SDIO_CMD_SIZE];
+
+        iop_read(item, cmd, sizeof(cmd));
+        s5l8930_sdio_iop_command(s->sdio, cmd);
+        iop_write(item, cmd, sizeof(cmd));
+        return;
+    }
     qemu_log_mask(LOG_UNIMP, "%s: sdio opcode %u\n", __func__, op);
     iop_stl(item + CMD_STATUS, op == SDIO_OP_PING ? 0 : SDIO_STATUS_UNKNOWN);
 }
@@ -1542,10 +1552,10 @@ static inline uint8_t iop_ldub(hwaddr addr)
 
 /*
  * The FMI's inline AES. A PPN read or program command that asks for it carries, after
- * its segment lists, +0x34/+0x38 a list of one 16-byte IV per logical page the command
- * moves (in entry order) and its count, +0x3c the data unit (0x1000, the logical page),
- * +0x40 the cipher (3, AES-256) and +0x44 the 32-byte key: AES-256-CBC over each logical
- * page, encrypted on the way to the chip and decrypted on the way back. HFS content
+ * its segment lists, +0x34/+0x38 a list of one 16-byte IV per data unit the command
+ * moves (in entry order) and its count, +0x3c the data unit (0x1000: a logical page, or half an iPad 2's),
+ * +0x40 the cipher (3, AES-256) and +0x44 the 32-byte key: AES-256-CBC over each
+ * unit, encrypted on the way to the chip and decrypted on the way back. HFS content
  * protection hands the controller each file's own key this way. (Measured on 10B329:
  * the stored pages of a preferences plist decrypted with the read command's key and IVs
  * to `bplist00` ... `AppleLanguages`.) The kernel also writes pages it has already
@@ -1574,7 +1584,7 @@ static QCryptoCipher *fmi_inline_aes(S5L8940IOPState *s, hwaddr cmd)
     if (!s->inline_aes || !unit) {
         return NULL;
     }
-    if (unit != s->geo.lpn_bytes || cipher != FMI_AES_256) {
+    if (s->geo.lpn_bytes % unit || cipher != FMI_AES_256) {
         if (!warned) {
             warned = true;
             qemu_log_mask(LOG_UNIMP, "s5l8940.iop: FMI AES unit 0x%x cipher %u not modeled\n", unit, cipher);
@@ -1587,22 +1597,27 @@ static QCryptoCipher *fmi_inline_aes(S5L8940IOPState *s, hwaddr cmd)
     return c;
 }
 
-/* Logical page `buf` through the command's AES with its IV number `n`; false past the list. */
+/* Logical page `buf`, the command's `n`th, through its AES, a unit and its IV at a time; false past the list. */
 static bool fmi_aes_page(S5L8940IOPState *s, QCryptoCipher *c, hwaddr cmd, uint32_t n, uint8_t *buf,
                          bool encrypt)
 {
+    uint32_t unit = iop_ldl(cmd + FMI_AES_UNIT), units = s->geo.lpn_bytes / unit;
+    hwaddr ivs = iop_pa(s, iop_ldl(cmd + FMI_AES_IVS)) + 16 * n * units;
     uint8_t iv[16];
 
-    if (n >= iop_ldl(cmd + FMI_AES_NIVS)) {
+    if ((n + 1) * units > iop_ldl(cmd + FMI_AES_NIVS)) {
         return false;
     }
-    iop_read(iop_pa(s, iop_ldl(cmd + FMI_AES_IVS)) + 16 * n, iv, sizeof(iv));
-    if (qcrypto_cipher_setiv(c, iv, sizeof(iv), NULL) < 0) {
-        return false;
+    for (uint32_t i = 0; i < units; i++, buf += unit) {
+        iop_read(ivs + 16 * i, iv, sizeof(iv));
+        if (qcrypto_cipher_setiv(c, iv, sizeof(iv), NULL) < 0 ||
+            (encrypt ? qcrypto_cipher_encrypt(c, buf, buf, unit, NULL)
+                     : qcrypto_cipher_decrypt(c, buf, buf, unit, NULL)) != 0) {
+            return false;
+        }
     }
     nand_stat(s, NS_AES, 0);
-    return (encrypt ? qcrypto_cipher_encrypt(c, buf, buf, s->geo.lpn_bytes, NULL)
-                    : qcrypto_cipher_decrypt(c, buf, buf, s->geo.lpn_bytes, NULL)) == 0;
+    return true;
 }
 
 /*
@@ -2302,6 +2317,7 @@ static const VMStateDescription vmstate_s5l8940_iop = {
 
 static const Property s5l8940_iop_props[] = {
     DEFINE_PROP_LINK("aic", S5L8940IOPState, aic, TYPE_S5L8940_AIC, DeviceState *),
+    DEFINE_PROP_LINK("sdio", S5L8940IOPState, sdio, TYPE_S5L8930_SDIO, DeviceState *),
     DEFINE_PROP_UINT32("ap-vector", S5L8940IOPState, ap_vector, S5L8940_IRQ_IOP),
     DEFINE_PROP_UINT32("window-offset", S5L8940IOPState, window_offset, 0x40000000),
     DEFINE_PROP_STRING("nand", S5L8940IOPState, nand_dir),

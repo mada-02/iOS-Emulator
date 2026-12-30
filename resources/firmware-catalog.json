@@ -12490,5 +12490,38 @@
   "recipe": {"name": "n94", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
   "emulator": {"min_protocol": 1},
   "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
+ },
+ {
+  "id": "k93ap-10B329",
+  "board": "k93ap",
+  "product_type": "iPad2,1",
+  "version": "6.1.3",
+  "build": "10B329",
+  "released": "2013-03-13",
+  "status": "experimental",
+  "source": {"kind": "ipsw", "url": "https://secure-appldnld.apple.com/iOS6.1/091-2397.20130319.EEae9/iPad2,1_6.1.3_10B329_Restore.ipsw", "sha1": "241a02bb446c21e44e8470b77e09b5fbfba7d6c4", "bytes": 832740317},
+  "keys": {
+   "rootfs": {"file": "048-2634-005.dmg", "key": "70f5ac054bf50a522fd39071f6acbd92954804599c1507b881d7d9c4026005e3867bfab0"},
+   "UpdateRamDisk": {"file": "048-2679-005.dmg", "key": "d5e306661bfaa4d342d599a3494a35b9c3173c5fdcd11752293b2356011652c3", "iv": "42012fd13eae0dfdac7cb536e159a372"},
+   "RestoreRamDisk": {"file": "048-2516-005.dmg", "key": "d406dc4343eedf9d6567e8303ba39a21f81f99bf701840c888963af58a84fb8f", "iv": "8775b711d2e09e332f8ebfbebe63cce7"},
+   "AppleLogo": {"file": "applelogo.s5l8940x.img3", "key": "0e7aa7bbcfddc88dfe0e56e021363028502621c52c709afc3744850977e2fb9f", "iv": "623b2592ad563ea16bd8a86af6960bcb"},
+   "BatteryCharging0": {"file": "batterycharging0.s5l8940x.img3", "key": "5ed2ed6fc384f16a7825691ae7a9e70ced0043e0ae590314529554671dbd0d23", "iv": "230f2bd81d110544033d46537aee286d"},
+   "BatteryCharging1": {"file": "batterycharging1.s5l8940x.img3", "key": "031d013459f7472542ade0964ee3259ae462711c4471a037883ed95e424c7bee", "iv": "039f22adf2b618b56dc4c4d920ed0e91"},
+   "BatteryFull": {"file": "batteryfull.s5l8940x.img3", "key": "b6b2ad4ab96f2f4eedd441d8219f15dae3df4e513e49432fbdccb5104af0dbff", "iv": "ff8dc57b164e9c59a3b24140295b2685"},
+   "BatteryLow0": {"file": "batterylow0.s5l8940x.img3", "key": "22deb6a9453e662b107491fe0b3da19fd07e161875efaf36af7c02e7a95b88a6", "iv": "d176babd01a372fd728461d41ba6e5eb"},
+   "BatteryLow1": {"file": "batterylow1.s5l8940x.img3", "key": "673135fd28d06a4813149d643fd64e493f884e70766371b0887fadcef66536a5", "iv": "c7930c5bc88d2860eba8d442fdfe219f"},
+   "DeviceTree": {"file": "DeviceTree.k93ap.img3", "key": "7c9c0c49075fd6c47e1598f23901266237e30e60dcfc7174b8c2ea6f42532bfb", "iv": "557d2b8116b04cf93bf7bff023ed6bf2"},
+   "GlyphCharging": {"file": "glyphcharging.s5l8940x.img3", "key": "658bd5c1695abaf0ddbc3f8dddf1dc7d8b52047ab52aff7ca2057630ce058560", "iv": "94be97055aa93eb58c83e95b1fd4d19b"},
+   "GlyphPlugin": {"file": "glyphplugin.s5l8940x.img3", "key": "0312de0938791b033dab4421ae212972131fd3881c2aec5f8e8b16468a963a1b", "iv": "a3408208585f57d26e823215b4742a86"},
+   "iBEC": {"file": "iBEC.k93ap.RELEASE.dfu", "key": "69eaeb223db61b557c36d65fa7e6e4ec1c0d7547dfce9d46077f7e5b0fcba98f", "iv": "3a0726b7bc091915dd928eed21478728"},
+   "iBoot": {"file": "iBoot.k93ap.RELEASE.img3", "key": "3569e8c1d5ca21e9121604e4bf7e6348cb0f035ba6afb907c7c2df805c7f1f5c", "iv": "3389a48ad03824c8c0f9714f2e3a1cc5"},
+   "iBSS": {"file": "iBSS.k93ap.RELEASE.dfu", "key": "6e4cce9ea6f2ec346cba0b279beab1b43e44a0680f1fde789a00f66a1e68ffab", "iv": "b69f753dccd09c9b98d345ec73bbf044"},
+   "kernelcache": {"file": "kernelcache.release.k93", "key": "2bbdf3fea41600cd7ae46157af7f19b1726900802f2ec2022aa60b9a27a3261f", "iv": "247ea923c137404f4faec7da75822b08"},
+   "LLB": {"file": "LLB.k93ap.RELEASE.img3", "key": "599149a916496129a0714658831f71bad306b9ad05849418e3c9bfa1929bb4b3", "iv": "2592b3bc40b8f074188197c0d1159722"},
+   "RecoveryMode": {"file": "recoverymode~ipad.s5l8940x.img3", "key": "97e917468c9754341a76e5348610481bda7e34cc64790526929261c1f1440d85", "iv": "a1db9c3e755307b935be1401cc621cb3"}
+  },
+  "recipe": {"name": "k93", "version": 1, "storage": "16g", "system_mib": 1280, "data_size": "partition", "boot": "kboot", "options": {"ca_ogl": true, "appsync": true, "web_proxy": true}},
+  "emulator": {"min_protocol": 1},
+  "estimates": {"prepared_bytes": 4500000000, "peak_bytes": 8000000000, "seconds": 300}
  }
 ]}

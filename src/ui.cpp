@@ -2534,7 +2534,7 @@ void App::VersionPicker() {
     DimText("build " + firmware->build + ", released " + firmware->released);
     if (Experimental(firmware->board)) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kWarn, "Experimental: the iPhone 4S is new here.%s",
+        ImGui::TextColored(kWarn, "Experimental: this device is new here.%s",
                            firmware->status == "experimental" ? " This version has been checked to start."
                                                               : " This version hasn't been tried: it may not start.");
         ImGui::PopTextWrapPos();

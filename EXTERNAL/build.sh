@@ -8,9 +8,9 @@
 #   toolchain    (once) updates MSYS2 and installs the UCRT64 packages the other steps need
 #   ffmpeg       FFmpeg 9.0.1 with qemu-ios's two H.264 patches (avcodec-63, avutil-61), into EXTERNAL/build/prefix
 #   openssl      MSYS2's OpenSSL 3.6.5 (libcrypto-3, libssl-3), into EXTERNAL/build/prefix
-#   engine       libqemu-arm.dll (qemu-ios, with the iPhone 4S machine), into EXTERNAL/build/dll
+#   engine       libqemu-arm.dll (qemu-ios, with the A5 machines), into EXTERNAL/build/dll
 #   firmwarekit  firmwarekit.exe (LightTouch's lighttouch-firmware), into EXTERNAL/rust/target
-#   helpers      the iPhone 4S's install helpers it_install and it_keybag, into EXTERNAL/build/helpers
+#   helpers      the A5 devices' install helpers it_install and it_keybag, into EXTERNAL/build/helpers
 #   install      copies everything above, with the DLLs it needs, into resources\ (and build\<Config>\resources\
 #                where that exists), then rewrites resources\runtime-manifest.json
 #

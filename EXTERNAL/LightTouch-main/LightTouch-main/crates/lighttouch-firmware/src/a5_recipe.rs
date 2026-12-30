@@ -1,9 +1,10 @@
-//! N94Board: the iPhone 4S (n94ap, the A5, recipe "n94"; experimental), on the engine's -M iPhone-4S. Its machine
-//! and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu), which first booted it.
+//! A5Board: the iPhone 4S (n94ap, recipe "n94") and the iPad 2 (k93ap, "k93"), both experimental, on the engine's
+//! hw/arm/s5l8940.c. The machine and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu),
+//! which first booted the 4S.
 //!
 //! What differs from the A4 boards (k48_recipe):
 //! - The boot image: kboot.bin at the A5's DRAM base, with the store's PPN geometry in the device tree (kboot Extra).
-//! - The NAND: a PPN page store (n94nand) the host can't write volumes into, since the 4S's FTL (AppleSwissPPNFTL)
+//! - The NAND: a PPN page store (a5nand) the host can't write volumes into, since the A5's FTL (AppleSwissPPNFTL)
 //!   keeps its own layout. The volumes are built as for the A4s (system_edits::build_k48: system.hfs and the data
 //!   volume's seed, seed.hfs) and kept beside the store, which serves them as marker pages.
 //! - The install boot, in place of the keybag one-shot: the IPSW's restore ramdisk boots once on one core with
@@ -17,14 +18,15 @@ use crate::error::{Code, Error, Result};
 use crate::fitcheck;
 use crate::hfs::{Editor, Volume};
 use crate::identity::UnitIdentity;
-use crate::n94nand::{self, Geometry};
+use crate::a5nand::{self, Geometry};
 use crate::oneshot::{self, Helper};
 use crate::system_edits;
 use crate::{files, k48_recipe, kboot};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 
-/// The install boot's helpers in the guest tools (built by qemu-ios contrib/it-install/build.py).
+/// The install boot's helpers in the guest tools (built by qemu-ios contrib/it-install/build.py): the 4S's name, but they
+/// run on every A5.
 pub const INSTALL_HELPER: &str = "it_install-n94";
 pub const KEYBAG_HELPER: &str = "it_keybag-n94";
 /// Where they go on the install ramdisk: root's restored_external (rc.boot execs it), the touch flasher's slot (of no
@@ -48,7 +50,9 @@ const SEED_BYTES: u64 = 1 << 30;
 const SYSTEM_FILE: &str = "system.hfs";
 const SEED_FILE: &str = "seed.hfs";
 
-pub struct N94Board {
+pub struct A5Board {
+    board: Hardware,
+    kboot: kboot::Board,
     recipe: crate::entry::Recipe,
     version: String,
     geometry: Geometry,
@@ -61,12 +65,16 @@ pub struct N94Board {
     timeout: f64,
 }
 
-impl N94Board {
-    pub fn new(o: &Options) -> Result<N94Board> {
+impl A5Board {
+    pub fn new(o: &Options) -> Result<A5Board> {
         let e = &o.entry;
+        let board = Hardware::parse(&e.board).ok_or_else(|| crate::unsupported!("unknown board {}", e.board))?;
         let recipe = e.recipe.clone().ok_or_else(|| crate::unsupported!("{}: no recipe", e.id))?;
-        Ok(N94Board {
-            geometry: Geometry::for_storage(&recipe.storage)?,
+        Ok(A5Board {
+            kboot: kboot::Board::for_board(board.name()),
+            board,
+            // The first iPad 2s' kernels have the older FTL (their DTs' ppn-ftl-ver 1), whose disk has 8 KiB sectors
+            geometry: Geometry::for_storage(&recipe.storage, if board == Hardware::K93 { 8192 } else { 4096 })?,
             version: e.version.clone(),
             recipe,
             helper: None,
@@ -81,6 +89,7 @@ impl N94Board {
     fn system_options(&self) -> system_edits::Options {
         let mut o = system_edits::Options::new(&self.recipe, &self.version);
         o.bluetooth = false; // nothing answers the HCI on uart3
+        o.data_block = self.geometry.logical_page as u64;
         o.seal = false; // no seal boot: the install boot's halt flushes the FTL
         o
     }
@@ -141,12 +150,16 @@ fn unprotect(image: &Path) -> Result<()> {
     Ok(())
 }
 
-impl Board for N94Board {
+impl Board for A5Board {
     fn arch(&self) -> &str {
         "armv7"
     }
     fn seed_prefix(&self) -> String {
-        "iphone4s".into()
+        match self.board {
+            Hardware::N94 => "iphone4s",
+            _ => "ipad2",
+        }
+        .into()
     }
     fn boot_step(&self) -> String {
         "Writing the identity and boot image".into()
@@ -179,14 +192,16 @@ impl Board for N94Board {
             }
         }
         let helper = c.o.helper.clone();
-        self.hardware = Some(helper.hardware(Hardware::N94)?);
+        self.hardware = Some(helper.hardware(self.board)?);
         self.helper = Some(helper);
         Ok(())
     }
 
     fn identity(&mut self, _c: &mut Context, seed: &str, path: &Path) -> Result<Option<String>> {
-        // A phone: lockdownd and MobileGestalt hash the IMEI into the UDID.
-        let ident = UnitIdentity::synthesize(seed, &self.recipe.storage, Some(kboot::Board::n94().model_number))?.adding_imei(seed);
+        let mut ident = UnitIdentity::synthesize(seed, &self.recipe.storage, Some(self.kboot.model_number))?;
+        if self.board.is_phone() {
+            ident = ident.adding_imei(seed); // lockdownd and MobileGestalt hash it into the UDID
+        }
         ident.write(path)?;
         let udid = ident.udid().map(str::to_string);
         self.ident = Some(ident);
@@ -223,7 +238,7 @@ impl Board for N94Board {
         options.keyboards = c.o.keyboards.clone();
         let (ramdisk, _) = k48_recipe::keybag_ramdisk(c)?;
         options.launchctl = Editor::open_read_only(&ramdisk)?.read(system_edits::LAUNCHCTL).ok();
-        let uuid_hash = files::sha256(format!("n94 data volume {}", c.seed).as_bytes());
+        let uuid_hash = files::sha256(format!("{} data volume {}", self.recipe.name, c.seed).as_bytes());
         let mut uuid = [0u8; 8];
         uuid.copy_from_slice(&hex::decode(&uuid_hash[..16]).unwrap_or_default());
         let built = system_edits::build_k48(
@@ -253,13 +268,14 @@ impl Board for N94Board {
     /// The page store (blank but for its partition table) and the volumes beside it, which its markers name.
     fn store(&mut self, c: &mut Context) -> Result<()> {
         let built = self.built.as_ref().ok_or_else(|| filled("the volumes"))?;
-        n94nand::write_store(&c.nand, &self.geometry, c.e().major().max(0) as u32)?;
+        a5nand::write_store(&c.nand, &self.geometry, c.e().major().max(0) as u32)?;
         std::fs::rename(&built.system, c.file(SYSTEM_FILE))?;
         std::fs::rename(&built.data, c.file(SEED_FILE))?;
         unprotect(&c.file(SEED_FILE))?;
         let size = |n: &str| std::fs::metadata(c.file(n)).map(|m| m.len());
-        n94nand::write_markers(
+        a5nand::write_markers(
             &c.nand,
+            &self.geometry,
             &[
                 (&format!("../{SYSTEM_FILE}"), size(SYSTEM_FILE)?, "system volume"),
                 (&format!("../{SEED_FILE}"), size(SEED_FILE)?, "data volume seed"),
@@ -270,18 +286,18 @@ impl Board for N94Board {
 
     /// The install boot (see the module's notes). One attempt: a panic, a FAIL or no halt fails the preparation.
     fn keybag(&mut self, c: &mut Context) -> Result<()> {
-        let system_blocks = (std::fs::metadata(c.file(SYSTEM_FILE))?.len() / n94nand::BLOCK) as u32;
-        let seed_blocks = (std::fs::metadata(c.file(SEED_FILE))?.len() / n94nand::BLOCK) as u32;
+        let system_blocks = self.geometry.blocks(std::fs::metadata(c.file(SYSTEM_FILE))?.len());
+        let seed_blocks = self.geometry.blocks(std::fs::metadata(c.file(SEED_FILE))?.len());
         let disk = self.geometry.disk_blocks();
-        if disk < (n94nand::SYSTEM_LBA + system_blocks + seed_blocks) as u64 + 65536 {
+        if disk < (a5nand::SYSTEM_LBA + system_blocks + seed_blocks) as u64 + 65536 {
             return Err(crate::unsupported!("{}: the volumes don't fit a {} store", c.e().id, self.recipe.storage));
         }
         let mut runs: Vec<(u32, u32, u32)> =
-            n94nand::data_runs(&c.file(SYSTEM_FILE), true)?.into_iter().map(|(f, n)| (0, f, n)).collect();
-        runs.extend(n94nand::data_runs(&c.file(SEED_FILE), false)?.into_iter().map(|(f, n)| (1, f, n)));
+            a5nand::data_runs(&c.file(SYSTEM_FILE), &self.geometry, true)?.into_iter().map(|(f, n)| (0, f, n)).collect();
+        runs.extend(a5nand::data_runs(&c.file(SEED_FILE), &self.geometry, false)?.into_iter().map(|(f, n)| (1, f, n)));
         c.log(&format!("install table: system {system_blocks} blocks, seed {seed_blocks} blocks, {} runs", runs.len()));
-        let links = n94nand::seed_links(&c.file(SEED_FILE))?;
-        let table = n94nand::install_table(system_blocks, seed_blocks, &runs, &links);
+        let links = a5nand::seed_links(&c.file(SEED_FILE))?;
+        let table = a5nand::install_table(self.geometry.logical_page, system_blocks, seed_blocks, &runs, &links);
 
         let (source, name) = k48_recipe::keybag_ramdisk(c)?;
         self.ramdisk = Some(name);
@@ -294,8 +310,8 @@ impl Board for N94Board {
 
         let hardware = self.hardware.as_ref().ok_or_else(|| filled("the board's hardware"))?;
         let serial = c.work.join("install.log");
-        let d = boot::N94 { kboot: kboot_install.to_string_lossy().into_owned(), nand: c.nand.to_string_lossy().into_owned(), overlay: None, cpus: 1 };
-        let config = boot::n94(&d, hardware, &format!("file:{}", serial.display()));
+        let d = boot::A5 { kboot: kboot_install.to_string_lossy().into_owned(), nand: c.nand.to_string_lossy().into_owned(), overlay: None, cpus: 1 };
+        let config = boot::a5(&d, hardware, &format!("file:{}", serial.display()));
         let helper = self.helper.as_ref().ok_or_else(|| filled("the helper"))?;
         let (r, text) = oneshot::run(helper, &config.argv, &serial, Some("panic("), None, None, self.timeout, &|l| c.log(l), None)?;
         for line in text.lines().filter(|l| l.contains("it_install:") || l.contains("it_keybag:")) {

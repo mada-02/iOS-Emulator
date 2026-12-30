@@ -71,7 +71,7 @@ QemuIosPortableBoard Engine::FindBoard(const std::string &board) const {
 // The ways the supported boards start (ported from LightTouch's Portable/src/Storage.cpp):
 //   S5L8900 (iPod touch 1G, original iPhone) and S5L8720 (iPod touch 2G) start from their
 //   SecureROM (the boot ROM file); the A4-era boards start from files firmwarekit prepared;
-//   the A5 (iPhone 4S, experimental) too, from a kboot bundle and a PPN NAND page store.
+//   the A5 ones (iPhone 4S and iPad 2, experimental) too, from a kboot bundle and a PPN NAND page store.
 enum class Family { S5L8900, S5L8720, A4, A5 };
 
 static Family BoardFamily(const std::string &board) {
@@ -81,7 +81,7 @@ static Family BoardFamily(const std::string &board) {
         return Family::S5L8720;
     if (board == "n18ap" || board == "n81ap" || board == "n88ap" || board == "n90ap" || board == "k48ap")
         return Family::A4;
-    if (board == "n94ap")
+    if (board == "n94ap" || board == "k93ap")
         return Family::A5;
     throw std::runtime_error("No boot route for the board " + board);
 }
@@ -91,7 +91,7 @@ bool NeedsBootrom(const std::string &board) {
     return family == Family::S5L8900 || family == Family::S5L8720;
 }
 
-bool Experimental(const std::string &board) { return board == "n94ap"; }
+bool Experimental(const std::string &board) { return board == "n94ap" || board == "k93ap"; }
 
 std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &options) {
     const Json lock = device.Lock();
@@ -128,7 +128,7 @@ std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &
         option("gid-blobs", file(base / "gid-blobs.bin"));
         option("wifi", "on");
     } else if (family == Family::A5) {
-        // The iPhone 4S: the kboot bundle, and the guest's writes in qcow2 files over the base's page store.
+        // The kboot bundle, and the guest's writes in qcow2 files over the base's page store.
         option("kboot", file(base / "kboot.bin"));
         option("nand-overlay", file(state / "nand"));
     } else if (family == Family::S5L8900) {

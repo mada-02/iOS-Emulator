@@ -39,7 +39,7 @@
 #include "hw/core/qdev-clock.h"
 #include "hw/arm/s5l8930.h"
 
-/* NCO 0's frequency word (s5l8930.h): the A4's, unless the board moves it (the A5's PMGR, n94.c). */
+/* NCO 0's frequency word (s5l8930.h): the A4's, unless the board moves it (the A5's PMGR, s5l8940.c). */
 hwaddr s5l8930_nco_bclk0 = S5L8930_NCO_BCLK(0);
 #include "hw/arm/ipod_touch_cs42l58.h"
 #include "qemu/audio.h"
