@@ -25,6 +25,7 @@
 #include "hw/arm/gles-present.h"
 
 void (*gles_present_wait_hook)(void);
+void (*gles_scanout_hook)(const uint64_t *pa, unsigned n);
 
 /*
  * Guest memory behind the pointers a GL call hands the host (client arrays,
@@ -67,7 +68,7 @@ static struct {
  * thread, gles-host-queue.c.inc) was written for one vCPU, and the A5 has two: without this, two threads drawing
  * at once could each miss the GL thread's "done" and wait for it for good.
  */
-static GMutex gles_call_lock;
+GMutex gles_call_lock;
 
 /*
  * Set on the GL worker thread while it runs a call the vCPU queued and moved on from
@@ -116,6 +117,8 @@ bool guest_rw_ram(CPUState *cpu, uint64_t va, uint8_t *buf, size_t len, bool wri
     }
     return true;
 }
+
+
 
 int gles_guest_rw(CPUState *cpu, vaddr va, void *buf, size_t len, bool write)
 {

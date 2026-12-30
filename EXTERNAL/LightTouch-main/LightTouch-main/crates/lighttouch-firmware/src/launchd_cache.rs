@@ -23,7 +23,7 @@ pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
         return Ok(());
     }
     let mut shared = DyldSharedCache::parse(ed.read(cache)?)?;
-    let Some((size_field, place)) = section(&shared) else { return Ok(()) };
+    let Some(place) = section(&shared) else { return Ok(()) };
     let Value::Dictionary(mut root) = plistedit::parse(&shared.data[place.clone()])? else {
         return Err(crate::unsupported!("launchd's job cache is not a dictionary"));
     };
@@ -51,17 +51,29 @@ pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
     let left_out = old.keys().filter(|k| !jobs.contains_key(k.as_str())).count();
     root.insert(JOBS.into(), Value::Dictionary(jobs));
 
-    // In place: the section only ever shrinks, as Apple's writer doesn't share equal values and this one does.
+    // In place: the list only ever shrinks, as Apple's writer doesn't share equal values and this one does.
     let bytes = plistedit::serialize(&Value::Dictionary(root), Format::Binary)?;
     if bytes.len() > place.len() {
         return Err(crate::unsupported!("launchd's job cache: {} bytes don't fit its {}", bytes.len(), place.len()));
     }
-    shared.data[size_field..size_field + 4].copy_from_slice(&(bytes.len() as u32).to_le_bytes());
-    shared.data[place.start..place.start + bytes.len()].copy_from_slice(&bytes);
-    shared.data[place.start + bytes.len()..place.end].fill(0);
+    shared.data[place.clone()].copy_from_slice(&padded(bytes, place.len()));
     ed.write(cache, std::mem::take(&mut shared.data), None)?;
     log(&format!("launchd's job cache: {edited} jobs edited, {left_out} left out, added {}", added.join(", ")));
     Ok(())
+}
+
+/// A binary property list made `len` bytes long, with zeros between its objects and its offset table, so that the
+/// section keeps its size and the image's header isn't touched. The header's page is signed, and the kernel strips a
+/// process that reads a page with a wrong hash of its entitlements. Only launchd reads the list itself, but the guest
+/// tools' OpenGLES walks every image's header: SpringBoard hung at some boots, waiting for tccd to ask about a right it
+/// had, and mediaserverd crashed.
+fn padded(mut list: Vec<u8>, len: usize) -> Vec<u8> {
+    let field = list.len() - 8; // the trailer's last: where the offset table starts
+    let table = u64::from_be_bytes(list[field..].try_into().unwrap()) as usize;
+    let slack = len - list.len();
+    list[field..].copy_from_slice(&((table + slack) as u64).to_be_bytes());
+    list.splice(table..table, std::iter::repeat_n(0, slack));
+    list
 }
 
 /// Lets launchd run daemons Apple doesn't know. From iOS 9 on it runs only those the jetsam properties mark
@@ -87,8 +99,8 @@ fn allow_unlisted_jobs(ed: &mut Editor, log: &dyn Fn(&str)) -> Result<()> {
     Ok(())
 }
 
-/// Where the job cache's section keeps its size (in the section header) and its bytes, in the shared cache file.
-fn section(shared: &DyldSharedCache) -> Option<(usize, Range<usize>)> {
+/// Where the job cache's section is in the shared cache file.
+fn section(shared: &DyldSharedCache) -> Option<Range<usize>> {
     let b = &shared.data;
     for (cmd, at) in shared.load_commands(shared.image(IMAGE)?) {
         if cmd != LC_SEGMENT {
@@ -98,9 +110,25 @@ fn section(shared: &DyldSharedCache) -> Option<(usize, Range<usize>)> {
             if c_bytes(b, header) == SECTION {
                 let start = shared.file_offset(le32(b, header + 32) as u64)?;
                 let end = start + le32(b, header + 36) as usize;
-                return (end <= b.len()).then_some((header + 36, start..end));
+                return (end <= b.len()).then_some(start..end);
             }
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pads_a_list_without_changing_it() {
+        let list = Value::Array((0..40).map(|i| Value::String(format!("job {i}"))).collect());
+        let bytes = plistedit::serialize(&list, Format::Binary).unwrap();
+        for slack in [0, 1, 5000] {
+            let longer = padded(bytes.clone(), bytes.len() + slack);
+            assert_eq!(longer.len(), bytes.len() + slack);
+            assert_eq!(plistedit::parse(&longer).unwrap(), list);
+        }
+    }
 }

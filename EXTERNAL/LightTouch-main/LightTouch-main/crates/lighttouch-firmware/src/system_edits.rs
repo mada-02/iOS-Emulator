@@ -910,9 +910,29 @@ pub fn set_override_switch(ed: &mut Editor, image: &str) -> Result<()> {
             "{name} is in the shared cache and this dyld has no enable-dylibs-to-override-cache switch: the GL shim cannot load"
         ));
     }
-    ed.write(DYLD_OVERRIDE, Vec::new(), None)
+    ed.write(DYLD_OVERRIDE, Vec::new(), None)?;
+    if let Some(dyld) = take_any_cache_for_development(dyld) {
+        ed.write(DYLD, activation::signed(&dyld)?, None)?;
+    }
+    Ok(())
 }
 
+/// From iOS 9 on dyld obeys the switch only with a development cache, and an IPSW's is a production one: CoreAnimation
+/// got Apple's OpenGLES, found no GPU and drew every frame on the CPU. Each test of the cache's type (offset 0x68 of its
+/// header, 0 for development) is `ldrd r0, r1, [r0, #0x68]; orrs r0, r1` and a branch on zero; `movs r0, #0` in place of
+/// the `orrs` answers "development". None if there is no such test (before 9.x).
+///
+/// Not the type in the cache itself: every process reads that signed page, and with a wrong hash the kernel took away
+/// their code signatures' standing, so their entitlements too. SpringBoard then hung at some boots, waiting for tccd's
+/// answer to a prompt that SpringBoard has to show.
+fn take_any_cache_for_development(mut dyld: Vec<u8>) -> Option<Vec<u8>> {
+    const TEST: [u8; 6] = [0xd0, 0xe9, 0x1a, 0x01, 0x08, 0x43];
+    let sites: Vec<usize> = (0..dyld.len().saturating_sub(TEST.len())).step_by(2).filter(|&i| dyld[i..i + 6] == TEST).collect();
+    for at in &sites {
+        dyld[at + 4..at + 6].copy_from_slice(&[0x00, 0x20]);
+    }
+    (!sites.is_empty()).then_some(dyld)
+}
 /// Makes dyld honor DYLD_INSERT_LIBRARIES in every program again, which it_typein and AppSync load by: 8.x's and 9.x's
 /// drops the DYLD_ variables of any program whose signature the kernel enforces, and that is all of them. Before that,
 /// 9.x's launchd takes them out of a job's environment.
@@ -1073,6 +1093,14 @@ mod tests {
     }
 
     /// 9.x's launchd, which says it refuses variables, has its prefix found; 8.x's is left alone.
+    #[test]
+    fn takes_any_cache_for_development() {
+        // 13G37's dyld at 0x1fe07842: ldrd r0, r1, [r0, #0x68]; orrs r0, r1; bne
+        let v936 = [0x00, 0xbf, 0xd0, 0xe9, 0x1a, 0x01, 0x08, 0x43, 0x12, 0xd1, 0x00, 0xbf];
+        let patched = take_any_cache_for_development(v936.to_vec()).unwrap();
+        assert_eq!(patched, [0x00, 0xbf, 0xd0, 0xe9, 0x1a, 0x01, 0x00, 0x20, 0x12, 0xd1, 0x00, 0xbf]);
+        assert_eq!(take_any_cache_for_development(vec![0; 16]), None);
+    }
     #[test]
     fn finds_launchds_refused_prefix() {
         let v936 = b"Disallowing environment variable: %s\0DYLD_\0LD_LIBRARY_PATH\0";

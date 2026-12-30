@@ -570,6 +570,12 @@ static void glq_log_waits(void)
                 glq.wait_behind[best] / 1000, glq.wait_own[best] / 1000);
         glq.wait_n[best] = glq.wait_behind[best] = glq.wait_own[best] = 0;
     }
+    for (unsigned i = 0; i < ARRAY_SIZE(gles_wb_stats) && gles_wb_stats[i].n; i++) {
+        fprintf(stderr, "[glq]   surface %4ux%-4u back %5" PRIu64 " times, read %7" PRIu64 " us, copy %7" PRIu64 " us\n",
+                gles_wb_stats[i].w, gles_wb_stats[i].h, gles_wb_stats[i].n,
+                gles_wb_stats[i].read_ns / 1000, gles_wb_stats[i].copy_ns / 1000);
+    }
+    memset(gles_wb_stats, 0, sizeof(gles_wb_stats));
     memset(glq.wait_n, 0, sizeof(glq.wait_n));
     memset(glq.wait_behind, 0, sizeof(glq.wait_behind));
     memset(glq.wait_own, 0, sizeof(glq.wait_own));
@@ -606,7 +612,7 @@ static int64_t gles_queue_call(CPUState *cpu, uint32_t slot, uint32_t ctx, uint3
             m->error_unknown = true;
         }
     }
-    if (slot == GLES_OP_PRESENT_SURFACE && glq.log) {
+    if ((slot == GLES_OP_PRESENT_SURFACE || slot == GLES_SLOT_FLUSH || slot == GLES_SLOT_FINISH) && glq.log) {
         static int64_t next;
         int64_t now = get_clock();
 

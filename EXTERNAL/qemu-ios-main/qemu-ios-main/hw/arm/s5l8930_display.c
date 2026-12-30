@@ -1180,6 +1180,16 @@ static void front_latch(S5L8930DisplayState *s, bool vbl)
     bool on[2];
     bool valid = layers(s, w, h, u, on, key);
     size_t len = valid ? layers_fetch(s, u, on) : 0;
+    uint64_t start[2];
+    unsigned nstart = 0;
+
+    for (int l = 0; valid && l < 2; l++) {
+        hwaddr pa = !on[l] ? (hwaddr)-1 : u[l].mmu ? h4p_mmu_xlate(&u[l], u[l].base) : dart_xlate(s, u[l].base);
+
+        if (pa != (hwaddr)-1) {
+            start[nstart++] = pa;
+        }
+    }
     bool movie = valid && (s->pipe[0].regs[DP_LAYERS / 4] & 0x400);
     VideoPlan vp;
     bool video = movie && video_plan(s, &vp);
@@ -1199,6 +1209,9 @@ static void front_latch(S5L8930DisplayState *s, bool vbl)
     }
     if (wait_unlocked) {
         gles_present_wait();
+    }
+    if (unlocked) {
+        gles_scanout(start, nstart);
     }
     if (video) {
         size_t vlen = (size_t)vp.sw * vp.sh * 3 / 2;

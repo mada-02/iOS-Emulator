@@ -34,6 +34,7 @@
 #include "ui.h"
 #include "worker.h"
 
+#include <mmsystem.h>
 #include <shellapi.h>
 
 #include <fstream>
@@ -143,6 +144,7 @@ static int RunCommand(const std::vector<std::string> &args) {
     Print((from.empty() ? "Starting " : "Restoring " + from + " on ") + device.name + " (" + device.Product() +
           ", iOS " + device.Version() + ")");
     Session session(device, options);
+    timeBeginPeriod(1);   // sleeps of a few milliseconds, for a swipe's moves
     std::string lastState;
     const auto start = std::chrono::steady_clock::now();
     const auto end = start + std::chrono::seconds(seconds);
@@ -164,8 +166,10 @@ static int RunCommand(const std::vector<std::string> &args) {
                 std::this_thread::sleep_for(1500ms);
                 Print("Woke the display");
             }
-            // Finger down, a move every 40 ms along the way (none for a tap), finger up.
-            const int steps = it->seconds > 0 ? std::max(2, int(it->seconds / 0.04)) : 0;
+            // Finger down, 60 moves a second along the way (none for a tap), finger up. Each step waits
+            // for its own time, so a late one doesn't slow the finger down.
+            const int steps = it->seconds > 0 ? std::max(2, int(it->seconds * 60)) : 0;
+            auto next = std::chrono::steady_clock::now();
             for (int step = 0; step <= steps + 1; step++) {
                 const double t = steps ? std::min(1.0, double(step) / steps) : 0;
                 const int phase = step == 0 ? 0 : step == steps + 1 ? 2 : 1;
@@ -173,7 +177,8 @@ static int RunCommand(const std::vector<std::string> &args) {
                               {"contacts", {{{"id", 1}, {"phase", phase}, {"x", it->x + (it->toX - it->x) * t},
                                              {"y", it->y + (it->toY - it->y) * t}}}}});
                 // Like a finger: rest a moment after touching down and before lifting off.
-                std::this_thread::sleep_for(steps && (step == 0 || step == steps) ? 200ms : 40ms);
+                next += !steps ? 40000us : step == 0 || step == steps ? 200000us : 16667us;
+                std::this_thread::sleep_until(next);
             }
             Print(steps ? "Swiped" : "Tapped");
             it = gestures.erase(it);

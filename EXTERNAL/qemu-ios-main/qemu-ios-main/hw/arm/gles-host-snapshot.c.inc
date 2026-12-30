@@ -23,7 +23,7 @@
  */
 
 #define SNAP_MAGIC   0x534c4731u     /* "1GLS" */
-#define SNAP_VERSION 4
+#define SNAP_VERSION 5
 #define SNAP_SCAN_GAP 256            /* names probed past the last live one */
 
 static uint32_t gles_group_handle(GLESGroup *group);
@@ -993,22 +993,74 @@ static void snap_get_host(SnapR *r, GLESHost *h, uint32_t version)
 /* ---- sections ------------------------------------------------------------- */
 
 /* The namespace-wide tables of a group, or of a context with no group. */
+/*
+ * The IOSurface textures, each with its pages as RAM offsets, which mean the same in the machine that is restored.
+ * Without them (before version 5) a restored surface was untracked until its next bind, and CoreAnimation binds the
+ * panel's only once: it was copied back at every flush, through a mapping that may be read-only.
+ */
+static uint64_t snap_surface_ram;       /* a loaded surface's page: gles_snap_post_load logs its region's writes */
+
+static void snap_put_surfaces(SnapW *w, GHashTable *t)
+{
+    GHashTableIter it;
+    gpointer k, v;
+
+    sw32(w, t ? g_hash_table_size(t) : 0);
+    if (!t) return;
+    g_hash_table_iter_init(&it, t);
+    while (g_hash_table_iter_next(&it, &k, &v)) {
+        const GLESSurface *s = v;
+
+        sw32(w, GPOINTER_TO_UINT(k));
+        swbytes(w, s, GLES_SURFACE_SNAP_BYTES);
+        swbytes(w, s->pages, s->npages * sizeof(ram_addr_t));
+    }
+}
+
+static void snap_get_surfaces(SnapR *r, GHashTable *t)
+{
+    uint32_t n = sr32(r);
+
+    for (uint32_t i = 0; i < n && !r->bad; i++) {
+        uint32_t name = sr32(r), len, bytes;
+        const void *fields = srbytes(r, &len);
+        const void *pages = srbytes(r, &bytes);
+
+        if (r->bad || len != GLES_SURFACE_SNAP_BYTES || bytes % sizeof(ram_addr_t)) {
+            r->bad = true;
+            return;
+        }
+        GLESSurface *s = g_malloc0(sizeof(*s) + bytes);
+        memcpy(s, fields, len);
+        memcpy(s->pages, pages, bytes);
+        s->npages = bytes / sizeof(ram_addr_t);
+        if (s->npages) {
+            snap_surface_ram = s->pages[0] | 1;
+        }
+        g_hash_table_replace(t, GUINT_TO_POINTER(name), s);
+    }
+}
+
 static void snap_put_tables(SnapW *w, GHashTable *buffers, GHashTable *surfaces,
                             GHashTable *rb_sized, GHashTable *pvrtc, uint32_t next_buffer)
 {
     sw32(w, next_buffer);
     snap_put_buffers(w, buffers);
-    snap_put_map(w, surfaces, GLES_SURFACE_SNAP_BYTES);    /* not the page list: re-read at the next bind */
+    snap_put_surfaces(w, surfaces);
     snap_put_map(w, rb_sized, 0);
     snap_put_map(w, pvrtc, sizeof(GLESPVRTC));
 }
 
-static uint32_t snap_get_tables(SnapR *r, GHashTable *buffers, GHashTable *surfaces,
+static uint32_t snap_get_tables(SnapR *r, uint32_t version, GHashTable *buffers, GHashTable *surfaces,
                                 GHashTable *rb_sized, GHashTable *pvrtc)
 {
     uint32_t next = sr32(r);
     snap_get_buffers(r, buffers);
-    snap_get_map(r, surfaces, GLES_SURFACE_SNAP_BYTES, sizeof(GLESSurface));
+    if (version >= 5) {
+        snap_get_surfaces(r, surfaces);
+    } else {
+        snap_get_map(r, surfaces, GLES_SURFACE_SNAP_BYTES, sizeof(GLESSurface));
+    }
     snap_get_map(r, rb_sized, 0, 0);
     snap_get_map(r, pvrtc, sizeof(GLESPVRTC), sizeof(GLESPVRTC));
     return next;
@@ -1098,7 +1150,7 @@ static bool gles_snapshot_load(const uint8_t *p, size_t n)
     SnapR r = { p, n, 0, false };
     uint32_t ngroups, ncontexts, version;
 
-    if (sr32(&r) != SNAP_MAGIC || ((version = sr32(&r)) != 3 && version != SNAP_VERSION) ||
+    if (sr32(&r) != SNAP_MAGIC || (version = sr32(&r)) < 3 || version > SNAP_VERSION ||
         sr32(&r) != sizeof(GLESCtxGL)) {
         fprintf(stderr, "[gles] snapshot: GL state from an incompatible build; not restored\n");
         return false;
@@ -1118,7 +1170,7 @@ static bool gles_snapshot_load(const uint8_t *p, size_t n)
         g->surfaces = snap_new_owned();
         g->rb_sized = g_hash_table_new(g_direct_hash, g_direct_equal);
         g->pvrtc = snap_new_owned();
-        g->next_buffer_name = snap_get_tables(&r, g->buffers, g->surfaces, g->rb_sized, g->pvrtc);
+        g->next_buffer_name = snap_get_tables(&r, version, g->buffers, g->surfaces, g->rb_sized, g->pvrtc);
         g_hash_table_insert(gles_groups, GUINT_TO_POINTER(handle), g);
     }
     ncontexts = sr32(&r);
@@ -1141,7 +1193,7 @@ static bool gles_snapshot_load(const uint8_t *p, size_t n)
             h->surfaces = snap_new_owned();
             h->rb_sized = g_hash_table_new(g_direct_hash, g_direct_equal);
             h->pvrtc = snap_new_owned();
-            h->next_buffer_name = snap_get_tables(&r, h->buffers, h->surfaces, h->rb_sized, h->pvrtc);
+            h->next_buffer_name = snap_get_tables(&r, version, h->buffers, h->surfaces, h->rb_sized, h->pvrtc);
         }
         snap_get_host(&r, h, version);
         objects = sr32(&r);
@@ -1215,6 +1267,12 @@ static int gles_snap_post_load(void *opaque, int version_id)
     bool ok;
 
     gles_queue_run(gles_snap_load_1, &ok);
+    if (snap_surface_ram) {     /* as gles_page_ram does at a bind: DMA marks pages dirty only on a logged region */
+        ram_addr_t offset;
+        MemoryRegion *mr = memory_region_from_host(qemu_map_ram_ptr(NULL, snap_surface_ram & ~1ull), &offset);
+
+        if (mr) memory_region_set_log(mr, true, DIRTY_MEMORY_VGA);
+    }
     gles_queue_forget();
     gles_snap_post_save(opaque);
     return ok ? 0 : -EINVAL;

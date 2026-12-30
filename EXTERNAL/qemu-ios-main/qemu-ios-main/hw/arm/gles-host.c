@@ -27,6 +27,8 @@
 
 #include "qemu/osdep.h"
 #include "qemu/ios-frame-path.h"
+#include "system/runstate.h"
+#include "hw/arm/gles-present.h"
 uint64_t qemu_ios_profile_begin(void) __attribute__((weak));
 void qemu_ios_profile_gl(uint64_t, uint32_t, uint32_t) __attribute__((weak));
 extern bool it_profile_on;
@@ -38,6 +40,7 @@ extern bool it_profile_on;
 #include "exec/target_page.h"
 #include "system/ram_addr.h"
 #include "system/physmem.h"
+#include "system/address-spaces.h"
 #include "system/tcg.h"
 #include "exec/tb-flush.h"
 #include "tcg/tcg.h"
@@ -4720,10 +4723,20 @@ static int gles_surface_resolve(CPUState *cpu, uint32_t id, GLESSurface *s)
         e->npages = n;
         g_hash_table_replace(gles_surface_ids, GUINT_TO_POINTER(id), e);
     }
-    e->resolved = gles_surface_map(cpu, s->base, n, e->pages, e->resolved);
-    if (e->resolved < n) {
+    while ((e->resolved = gles_surface_map(cpu, s->base, n, e->pages, e->resolved)) < n) {
         vaddr va = (s->base & TARGET_PAGE_MASK) + (vaddr)e->resolved * TARGET_PAGE_SIZE;
-        return gles_guest_rw(cpu, va, &byte, 1, 0) && gles_guest_fault_pending() ? -1 : 1;
+
+        if (gles_guest_rw(cpu, va, &byte, 1, 0)) {
+            if (gles_guest_fault_pending()) return -1;
+            gles_refuse("surface:untracked");
+            return 1;
+        }
+        /* It can be read, though the walk just missed it: the other CPU may have mapped it meanwhile. */
+        if (!gles_page_ram(cpu, va, &e->pages[e->resolved])) {
+            gles_refuse("surface:untracked");
+            return 1;
+        }
+        e->resolved++;
     }
     memcpy(s->pages, e->pages, n * sizeof(ram_addr_t));
     return 0;
@@ -5132,6 +5145,28 @@ static int64_t gles_bind_surface(CPUState *cpu, const uint32_t *a, uint32_t id)
     return 0;
 }
 
+/* LT_GL_THREAD_LOG: how often surfaces of each size went back to guest memory, and what that cost. */
+static struct {
+    uint32_t w, h;
+    uint64_t n, read_ns, copy_ns;
+} gles_wb_stats[8];
+
+static void gles_writeback_note(uint32_t w, uint32_t h, uint64_t read_ns, uint64_t copy_ns)
+{
+    for (unsigned i = 0; i < ARRAY_SIZE(gles_wb_stats); i++) {
+        if (!gles_wb_stats[i].n) {
+            gles_wb_stats[i].w = w;
+            gles_wb_stats[i].h = h;
+        }
+        if ((gles_wb_stats[i].w == w && gles_wb_stats[i].h == h) || i == ARRAY_SIZE(gles_wb_stats) - 1) {
+            gles_wb_stats[i].n++;
+            gles_wb_stats[i].read_ns += read_ns;
+            gles_wb_stats[i].copy_ns += copy_ns;
+            return;
+        }
+    }
+}
+
 /* -trace gles_obj_log: host microseconds spent moving IOSurface pixels. */
 static int64_t gles_us_sync, gles_us_refresh, gles_us_call;
 static int gles_obj_stats = -1;
@@ -5163,6 +5198,7 @@ static bool gles_refresh_surfaces(CPUState *cpu)
  * framebuffer switch was latched as a black (dimmed wallpaper only) frame on 4.2.1's
  * app-close zoom. */
 #include "gles-host-surface-sync.c.inc"
+#include "gles-host-scanout.c.inc"
 
 static bool gles_surface_metrics_enabled(void)
 {
@@ -5293,9 +5329,11 @@ static int gles_surface_writeback(CPUState *cpu, GLuint texture, GLESSurface *s)
     glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, s->target, texture, 0);
     glGetIntegerv(GL_PACK_ALIGNMENT, &pack);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    int64_t read_at = get_clock(), copy_at;
     glReadPixels(0, 0, s->width, s->height,
         bpp == 2 && !rgb555 ? GL_RGB : s->format == GLES_SURFACE_RGBA32 ? GL_RGBA : GL_BGRA,
         bpp == 2 && !rgb555 ? GL_UNSIGNED_SHORT_5_6_5 : GL_UNSIGNED_BYTE, pixels);
+    copy_at = get_clock();
     glPixelStorei(GL_PACK_ALIGNMENT, pack);
     glFramebufferTexture2DEXT(GL_FRAMEBUFFER_EXT, GL_COLOR_ATTACHMENT0_EXT, s->target, 0, 0);
     glBindFramebufferEXT(GL_FRAMEBUFFER_EXT, framebuffer);
@@ -5345,6 +5383,7 @@ static int gles_surface_writeback(CPUState *cpu, GLuint texture, GLESSurface *s)
         }
     }
     s->dirty = false;
+    gles_writeback_note(s->width, s->height, copy_at - read_at, get_clock() - copy_at);
     /* Our own write: its aliases see a new generation, this texture already holds it. */
     gles_surface_changed(s);
     s->gen = gles_gen;
@@ -5368,6 +5407,9 @@ static int gles_surface_flush(CPUState *cpu, uint32_t base)
     g_hash_table_iter_init(&it, gh.surfaces);
     while (g_hash_table_iter_next(&it, &key, &value)) {
         GLESSurface *s = value;
+        if (s->dirty && !base && scanout_defer(GPOINTER_TO_UINT(key), s)) {
+            continue;                           /* copied when the panel shows it */
+        }
         if (s->dirty && (!base || s->base == base)) {
             attempted++;
             if (gles_surface_writeback(cpu, GPOINTER_TO_UINT(key), s)) {
@@ -8212,6 +8254,7 @@ static void gles_drop_all(void)
 #if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE) || defined(GLES_HOST_EGL)
 static void gles_drop_all_1(void *opaque)
 {
+    qatomic_set(&scanout.n, 0);         /* a reset: nothing is shown any more */
     gles_drop_all();
 }
 #endif
@@ -8238,6 +8281,7 @@ static int64_t gles_host_call_impl(CPUState *cpu, uint32_t slot, uint32_t ctx,
         return -1;
     }
 
+    scanout_before_call(slot);
     if (slot >= GLES_OP_NEW_SHAREGROUP && slot <= GLES_OP_DELETE_CONTEXT) {
 #if !defined(GLES_HOST_EAGL) || defined(GLES_HOST_ANGLE) || defined(GLES_HOST_EGL)
         r = gles_context_operation(slot, ctx, argc, a);
