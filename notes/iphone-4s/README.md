@@ -2,6 +2,9 @@
 
 Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3.6) first. State as of 2026-12-29.
 
+**Next: the other A5 devices, starting with the iPad 2 Wi-Fi. The plan is in `../other-a5/README.md`.** 9.3.6's frame rate is good enough for
+now (the user's call), so problem 3 below waits.
+
 ## Where it was left (2026-12-29, second session: the second-boot hang, and jailbreaking 8.x and 9.x)
 
 9.3.6 starts again after its first boot, and 8.4.1 and 9.3.6 can be jailbroken: Cydia, a writable root, AFC2 and `.deb`
@@ -61,7 +64,7 @@ A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes be
    and went on. Catch it with a breakpoint on `panic` (0x80020ec0), `bp.py`.
 2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
    doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2` (homesnap.ps1 -Trust, jb.py and fps.ps1 do this).
-3. **Finish 9.3.6's framerate.** 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
+3. **Finish 9.3.6's framerate** (put off, see the top). 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
    find the second compositor path. Suspects still open: iOS 9's blur, `it_typein` polling every process every 25 ms, the
    guest GL call lock (`gles_call_lock`), indexing after the first boot.
 4. **9.3.6's `mediaserverd` crashes** (`launchctl list` shows `-6`), jailbroken or not, and launchd starts it again. It isn't
@@ -69,7 +72,8 @@ A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes be
 5. **Now and then iOS doesn't halt in the 35 s it gets** (one of about ten 9.3.6 stops, from a working lock screen with
    another device running beside it).
 6. **Jailbreak:** Substrate from 7.x on, then 5.x, then the other A5s: iPad 2, iPod touch 5, iPad mini (the last two a
-   BCM4334, USB `0a5c:bd1a`, for `bcm43xx_usb.c`).7. **Wrong checksums:** 5.0's catalog SHA-1 was wrong; fixed, but untested downloads could share the fault.
+   BCM4334, USB `0a5c:bd1a`, for `bcm43xx_usb.c`): see `../other-a5/README.md`.
+7. **Wrong checksums:** 5.0's catalog SHA-1 was wrong; fixed, but untested downloads could share the fault.
 
 Apart from the 4S, an idea the user asked about: an old iPod look for the window. It needs no Qt: ImGui can draw it (a small
 theme file with a glossy bar, list rows and a title bar). Not started; ask first whether the sidebar changes too.
@@ -208,12 +212,15 @@ tools\symb.py cache report.ips                          an iOS crash report's th
 tools\ksym.py / kdis.py kernel                          a decrypted kernel's symbols / Thumb disassembly from an address
 tools\cxr.py cache image addr...                        shared-cache code that makes or calls an address (movw/movt/add pc, bl)
 tools\jbfit.py kernel...                               does 7.1.2's remount pattern fit a kernel, and code shaped like it
+tools\health.py 985 app28 home                          is a build all right? a screenshot and the services that matter (~40 s)
+tools\a5fw.py, cmpdt.py                                 other devices' keys and device trees, and what differs from the 4S's
 ```
 
 Not for comparisons: `-Prof`, `LT_GL_THREAD_LOG` and the samplers all cost speed. A/B with `LT_SCANOUT_DEFER=off`.
 
-Test devices: 613 (6.1.3), 712/842/940 (older build), 614 (6.1.3 jailbroken), 713 (7.1.2 jailbroken), 850 (8.4.1, this
-build), 970 (9.3.6, this build). `home` snapshots on 613/842/940/950/970/850 start fps.ps1 at the home screen; `booted`/`good`
+Test devices: 613 (6.1.3), 712/842/940 (older build), 614 (6.1.3 jailbroken), 713 (7.1.2 jailbroken), 850 (8.4.1). **Don't use 970
+(9.3.6):** it's from before the second-boot fix, and its `home` snapshot shows the Apple logo. Use 985. The guest agent
+doesn't answer from 713's `booted` snapshot, though it does after a real boot. `home` snapshots on 613/842/940/950/970/850 start fps.ps1 at the home screen; `booted`/`good`
 are lock-screen snapshots. 936-939, 950-962 and app1-app20/res1-res20 are throwaways from this session's bisection and can go;
 app28/res28 is the current build (`mkapp.ps1`). From the second session: 980 (9.3.6), 981 (8.4.1), 984 (8.4.1 jailbroken) and
 985 (9.3.6 jailbroken), the last three with `home` snapshots; 982 (a clone whose `base` is a junction to 980's) and 983 can go.
