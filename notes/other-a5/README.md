@@ -4,6 +4,28 @@ The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts a
 the rest. Nothing below is built yet. The facts come from Apple's own device trees (iOS 6.1.3, build 10B329, the same for every
 board), compared with the 4S's on 2026-12-29. What is a guess says so.
 
+## Start here (decided with the user, 2026-12-30)
+
+- **Take the iPad 2 Wi-Fi (iPad2,1, k93ap) on iOS 6.1.3 (10B329) next.** Not started: no code has changed yet.
+- **Draw the iPod touch 5 and iPad mini** in the style of the pictures in `resources/skins/` (the rules for them are in CLAUDE.md, "Device
+  pictures"). They can wait for those devices; the iPad 2 starts on `ipad.svg`.
+- 9.3.6's frame rate on the 4S is good enough for now. Don't go back to it.
+
+First steps, each one checked before the next:
+
+1. **Get the firmware and its kernel.** Add `k93ap-10B329` to `resources/firmware-catalog.json`, shaped as `n94ap-10B329`: the address, size and
+   SHA-1 from api.ipsw.me, the keys from The Apple Wiki (page `Keys:BrightonMaps 10B329 (iPad2,1)`; `key_pages` in `a5fw.py` reads it).
+   Then `get-ipsw.ps1`, and decrypt it into `a5-work\dec\` under a name of its own: `dec\10B329` is the 4S's.
+2. **Read the kernel** for the three unknowns: `AppleD1946PMU`'s registers, the Wi-Fi module's string, and the A5's SDIO commands
+   (`kern.py`, `kfn.py`, `strs.py`).
+3. **Engine:** turn `n94.c` into a table of boards with the 4S as its only row, then check the 4S still works (`health.py 614 app<n> booted`,
+   and a real boot). A new engine refuses old snapshots, so make new ones (`homesnap.ps1`).
+4. **Add the iPad's row** and the D1946, then firmwarekit's `kboot::Board` and recipe, and boot the install ramdisk until `it_install: done`.
+5. **Start iOS** to the lock screen, then touch, buttons and rotation, and Wi-Fi last: nothing else waits for it.
+6. **The app** (grid, name, picture, "Experimental"), a second boot, a clean shutdown, Wi-Fi, and the 4S again.
+
+The 4S was all right on 2026-12-29 (6.1.3, 7.1.2, 8.4.1 and 9.3.6, engine and firmwarekit as committed; test app `app28`), so anything that
+breaks there from now on is new. Its known fault: 9.3.6's `mediaserverd` keeps crashing.
 ## The devices
 
 | Device | Board | Chip | Screen | iOS | Wi-Fi | PMU | Extra |
