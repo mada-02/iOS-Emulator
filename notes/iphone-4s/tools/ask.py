@@ -14,5 +14,5 @@ env = dict(os.environ, IOS_EMULATOR_DATA=os.path.join(work, "data"))
 out = subprocess.run(args, env=env, capture_output=True, text=True, errors="replace").stdout
 for reply in re.findall(r"^\{.*?^\}", out, re.S | re.M):
     r = json.loads(reply); n = r.get("id", 0)
-    print("$", rest[n - 1] if 0 < n <= len(rest) else n); print(r["result"].get("output", r["result"]) if r.get("ok") else r)
+    print("$", rest[n - 1] if 0 < n <= len(rest) else n); v = r.get("result"); print((v.get("output", v) if isinstance(v, dict) else v) if r.get("ok") else r)
 if not re.search(r"^\{", out, re.M): print(out[-800:])

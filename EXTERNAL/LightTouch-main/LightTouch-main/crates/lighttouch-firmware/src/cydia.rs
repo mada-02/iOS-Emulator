@@ -82,9 +82,12 @@ pub const PATCYH: [&str; 6] = [
 pub const DAEMONS: &str = "System/Library/LaunchDaemons";
 pub const SPRINGBOARD_JOB: &str = "System/Library/LaunchDaemons/com.apple.SpringBoard.plist";
 pub const LOCKDOWN_SERVICES: &str = "System/Library/Lockdown/Services.plist";
+pub const LOCKDOWND: &str = "usr/libexec/lockdownd";
 pub const AFCD: &str = "usr/libexec/afcd";
 pub const AFC2D: &str = "usr/libexec/afc2d";
 pub const AFC2_JOB: &str = "System/Library/LaunchDaemons/com.apple.afc2.plist";
+/// Loads /Library/LaunchDaemons at boot, where Cydia and packages put their jobs: from iOS 8 on launchd doesn't.
+const ADDED_DAEMONS_JOB: &str = "System/Library/LaunchDaemons/com.qemu.it-daemons.plist";
 const SYSTEM_VERSION: &str = "System/Library/CoreServices/SystemVersion.plist";
 /// The umask tar's new files and folders get their modes through.
 const UMASK: u32 = 0o022;
@@ -205,32 +208,42 @@ pub fn install_jailbreak(system: &mut Editor, bootstrap: &Path, typein_by_substr
 /// can browse the whole file system over USB. Through 7.0 it is the stock afcd under old-style lockdown at "/".
 /// 7.1's afcd (afc-218) takes neither --lockdown nor -d: it is only an XPC service at the media folder. There afc2
 /// is a copy of it, afc2d, serving "/" as its own XPC service com.apple.afc2 from a launchd job without the stock
-/// job's user (so as root). Returns the log line and the files it added (root's).
+/// job's user (so as root). From 8.0 there is no Services.plist: lockdownd carries the list itself (`with_service`).
+/// Returns the log line and the files it added (root's).
 pub fn install_afc2(system: &mut Editor) -> Result<(String, Vec<String>)> {
     let stock = system.read(AFCD)?;
     let old_style = find(&stock, b"--lockdown").is_some();
-    plistedit::rewrite(system, LOCKDOWN_SERVICES, |services| {
-        if !services.contains_key("com.apple.afc") {
-            return Err(crate::unsupported!("{LOCKDOWN_SERVICES} has no com.apple.afc service"));
-        }
-        let entry = if old_style {
-            plistedit::dictionary([
-                ("AllowUnactivatedService", true.into()),
-                ("Label", "com.apple.afc2".into()),
-                ("ProgramArguments", plistedit::strings(&["/usr/libexec/afcd", "--lockdown", "-d", "/"])),
-            ])
-        } else {
-            plistedit::dictionary([
-                ("AllowUnactivatedService", true.into()),
-                ("Label", "com.apple.afc2".into()),
-                ("XPCServiceName", "com.apple.afc2".into()),
-            ])
-        };
-        services.insert("com.apple.afc2".into(), Value::Dictionary(entry));
-        Ok(())
-    })?;
+    let entry = if old_style {
+        plistedit::dictionary([
+            ("AllowUnactivatedService", true.into()),
+            ("Label", "com.apple.afc2".into()),
+            ("ProgramArguments", plistedit::strings(&["/usr/libexec/afcd", "--lockdown", "-d", "/"])),
+        ])
+    } else {
+        plistedit::dictionary([
+            ("AllowUnactivatedService", true.into()),
+            ("Label", "com.apple.afc2".into()),
+            ("XPCServiceName", "com.apple.afc2".into()),
+        ])
+    };
+    let mut root = Vec::new();
+    let place = if system.exists(LOCKDOWN_SERVICES) {
+        plistedit::rewrite(system, LOCKDOWN_SERVICES, |services| {
+            if !services.contains_key("com.apple.afc") {
+                return Err(crate::unsupported!("{LOCKDOWN_SERVICES} has no com.apple.afc service"));
+            }
+            services.insert("com.apple.afc2".into(), Value::Dictionary(entry));
+            Ok(())
+        })?;
+        "Lockdown/Services.plist"
+    } else {
+        let lockdownd = with_service(&system.read(LOCKDOWND)?, "com.apple.afc2", entry)?;
+        system.write(LOCKDOWND, crate::activation::signed(&lockdownd)?, None)?;
+        root.push(LOCKDOWND.to_string());
+        "lockdownd's own list"
+    };
     if old_style {
-        return Ok(("afc2: com.apple.afc2 runs afcd at / (Lockdown/Services.plist)".into(), Vec::new()));
+        return Ok((format!("afc2: com.apple.afc2 runs afcd at / ({place})"), root));
     }
     system.write(AFC2D, afc2_copy(&stock)?, Some(0o755))?;
     let job_path = format!("{DAEMONS}/com.apple.afcd.plist");
@@ -243,10 +256,34 @@ pub fn install_afc2(system: &mut Editor) -> Result<(String, Vec<String>)> {
     job.insert("ProgramArguments".into(), plistedit::strings(&[format!("/{AFC2D}")]));
     job.remove("UserName");
     system.write(AFC2_JOB, plistedit::serialize(&Value::Dictionary(job), Format::Xml)?, None)?;
-    Ok((
-        "afc2: com.apple.afc2 is afc2d, afcd at / as an XPC service (Lockdown/Services.plist)".into(),
-        vec![AFC2D.to_string(), AFC2_JOB.to_string()],
-    ))
+    root.extend([AFC2D.to_string(), AFC2_JOB.to_string()]);
+    Ok((format!("afc2: com.apple.afc2 is afc2d, afcd at / as an XPC service ({place})"), root))
+}
+
+/// iOS 8's or later lockdownd with one more service in the property list (XML) it carries. The list keeps its length,
+/// so nothing in the program moves: the room comes from its indentation. Not signed again.
+pub fn with_service(lockdownd: &[u8], name: &str, service: Dictionary) -> Result<Vec<u8>> {
+    const END: &[u8] = b"</plist>";
+    let missing = || crate::unsupported!("lockdownd: no list of services");
+    let afc = find(lockdownd, b"<key>com.apple.afc</key>").ok_or_else(missing)?;
+    let start = lockdownd[..afc].windows(5).rposition(|w| w == b"<?xml").ok_or_else(missing)?;
+    let end = afc + find(&lockdownd[afc..], END).ok_or_else(missing)?; // where the list's last tag starts
+    let Value::Dictionary(mut services) = plistedit::parse(&lockdownd[start..end + END.len()])? else {
+        return Err(missing());
+    };
+    services.insert(name.into(), Value::Dictionary(service));
+    let services = Value::Dictionary(services);
+    let xml = plistedit::serialize(&services, Format::Xml)?;
+    let mut list: Vec<u8> = xml.split(|&c| c == b'\n').flat_map(|line| line.trim_ascii()).copied().collect();
+    let body = list.len().checked_sub(END.len()).filter(|&n| list.ends_with(END) && n <= end - start);
+    let body = body.ok_or_else(|| crate::unsupported!("lockdownd: no room for {name} in its list of services"))?;
+    list.splice(body..body, std::iter::repeat_n(b'\n', end - start - body));
+    if plistedit::parse(&list)? != services {
+        return Err(crate::internal!("lockdownd: its list of services changed with its indentation"));
+    }
+    let mut out = lockdownd.to_vec();
+    out[start..end + END.len()].copy_from_slice(&list);
+    Ok(out)
 }
 
 /// 7.1's afcd serving "/" as the XPC service com.apple.afc2: its root and service name replaced in place (each string
@@ -447,6 +484,17 @@ pub fn install_cydia(system: &mut Editor, bootstrap: &Path) -> Result<Cydia> {
     let metadata = plistedit::dictionary([("Version", 1.into()), ("Sources", Value::Dictionary(sources))]);
     system.write(METADATA, plistedit::serialize(&Value::Dictionary(metadata), Format::Xml)?, Some(0o644))?;
     let mut root = vec![NO_STASH.to_string(), METADATA.to_string()];
+    if major >= 8 {
+        let job = plistedit::dictionary([
+            ("Label", "com.qemu.it-daemons".into()),
+            ("ProgramArguments", plistedit::strings(&["/bin/launchctl", "load", "/Library/LaunchDaemons"])),
+            ("RunAtLoad", true.into()),
+            ("LaunchOnlyOnce", true.into()),
+        ]);
+        system.mkdirs(DAEMONS)?;
+        system.write(ADDED_DAEMONS_JOB, plistedit::serialize(&Value::Dictionary(job), Format::Xml)?, Some(0o644))?;
+        root.push(ADDED_DAEMONS_JOB.to_string());
+    }
     let mut mobile = Vec::new();
     for rel in &entries {
         if added.contains(rel) || is_link(system, rel) {
@@ -739,10 +787,39 @@ mod tests {
         assert!(r.mobile.is_empty(), "mobile's own preferences keep their owner");
     }
 
-    /// substrateAndHTTPatchByVersion: Substrate on 3.x to 6.x, HTTPatch on 3.x, none on 7.x; Patcyh out everywhere.
+    #[test]
+    fn adds_a_service_to_lockdownd() {
+        let list = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n\t<key>com.apple.afc</key>\n\
+            \t<dict>\n\t\t<key>Label</key>\n\t\t<string>com.apple.afc</string>\n\t</dict>\n</dict>\n</plist>";
+        let program = |list: &str| [b"code\0", list.as_bytes(), b"\0data"].concat();
+        let service = || plistedit::dictionary([("Label", "x".into())]);
+        let roomy = program(&list.replace('\t', &"\t".repeat(60)));
+        let out = with_service(&roomy, "x", service()).unwrap();
+        assert_eq!(out.len(), roomy.len());
+        assert!(out.starts_with(b"code\0<?xml") && out.ends_with(b"</plist>\0data"));
+        let Value::Dictionary(services) = plistedit::parse(&out[5..out.len() - 5]).unwrap() else { panic!() };
+        assert_eq!(services.keys().collect::<Vec<_>>(), ["com.apple.afc", "x"]);
+        assert!(with_service(&program(&list.replace('\t', "")), "x", service()).is_err()); // no room
+        assert!(with_service(b"no list", "x", service()).is_err());
+    }
+
+    /// 8.4.1's and 9.3.6's lockdownd in LTM_LOCKDOWNDS, two paths with a `;` between them.
+    #[test]
+    #[ignore = "set LTM_LOCKDOWNDS to lockdownds of iOS 8 and 9"]
+    fn adds_afc2_to_the_shipped_lockdownds() {
+        for path in std::env::var("LTM_LOCKDOWNDS").unwrap().split(';') {
+            let stock = std::fs::read(path).unwrap();
+            let entry = plistedit::dictionary([("Label", "com.apple.afc2".into()), ("XPCServiceName", "com.apple.afc2".into())]);
+            let out = with_service(&stock, "com.apple.afc2", entry).unwrap();
+            assert_eq!(crate::activation::signed(&out).unwrap().len(), stock.len(), "{path}");
+        }
+    }
+
+    /// substrateAndHTTPatchByVersion: Substrate on 3.x to 6.x, HTTPatch on 3.x, none from 7.x on; Patcyh out everywhere;
+    /// the job for /Library/LaunchDaemons from 8.x on.
     #[test]
     fn substrate_and_httpatch_by_version() {
-        for version in ["3.1.3", "4.2.1", "5.1.1", "6.1.6", "7.1.2"] {
+        for version in ["3.1.3", "4.2.1", "5.1.1", "6.1.6", "7.1.2", "8.4.1"] {
             let dir = TempDir::new("version");
             let (_s, mut ed) = Scratch::new("cydia");
             firmware(&mut ed, None, Some(version));
@@ -753,6 +830,7 @@ mod tests {
                 assert_eq!(ed.exists(&format!("{auto}{deb}")), wanted, "{version}: {deb}");
                 assert_eq!(r.root.iter().any(|p| *p == format!("{auto}{deb}")), wanted, "{version}: {deb} is root's");
             }
+            assert_eq!(ed.exists(ADDED_DAEMONS_JOB), major >= 8, "{version}: the job for added daemons");
             for rel in PATCYH {
                 assert!(!ed.exists(rel), "{version}: {rel} is gone");
                 assert!(!r.root.iter().any(|p| p == rel));

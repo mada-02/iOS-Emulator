@@ -1,4 +1,4 @@
-//! The kernel patch a jailbroken iOS 7 device carries so launchd can remount its root filesystem read-write.
+//! The kernel patch a jailbroken iOS 7, 8 or 9 device carries so launchd can remount its root filesystem read-write.
 //!
 //! iOS 7's launchd reads /etc/fstab at boot and remounts `/` as the file says. A stock 7.1.2 kernel refuses that
 //! remount: the shipped binary carries the release-kernel check
@@ -8,8 +8,9 @@
 //! took — which is what the jailbreak needs to write /Applications, /usr and the Cydia bootstrap.
 //!
 //! The site is located by a Thumb-2 byte pattern, not a fixed offset: the rootfs branch of `__mac_mount` (v_mount's
-//! MNT_ROOTFS test, the union/update flags, then the EPERM assignment) occurs once in the kernel's `__TEXT`. Kernels
-//! that do not have it (iOS before 7) are left stock: `locate` says `NotFound` and the caller keeps the stock kernel.
+//! MNT_ROOTFS test, the union/update flags, then the EPERM assignment) occurs once in the kernel's `__TEXT`. iOS 8's
+//! and 9's compilers wrote the same check with a short branch, found by its shape ([`short_branch`]). Kernels that have
+//! neither (iOS before 7) are left stock: `locate` says `NotFound` and the caller keeps the stock kernel.
 //!
 //! ```ignore
 //! let (patched, found) = rootfs_patch::apply(&kernel)?;   // found.address is the "remount patch at 0x…" log line
@@ -88,10 +89,39 @@ pub fn locate(kernel: &[u8]) -> std::result::Result<Found, PatchError> {
     site(kernel).map(|(_, found)| found)
 }
 
+/// iOS 8's and 9's check, whose `bne` skips "error = EPERM, leave" for a read-only mount: that branch's file offset.
+/// `ldrb.w r0,[r0,#0x3d]; tst.w r0,#0x40 (MNT_ROOTFS); beq`, and within 24 bytes of it
+/// `tst.w rX,#1 (MNT_RDONLY); bne ok; movs rY,#1 (EPERM); b out`.
+fn short_branch(kernel: &[u8]) -> std::result::Result<Option<usize>, PatchError> {
+    const IS_ROOT: [u8; 8] = [0x90, 0xf8, 0x3d, 0x00, 0x10, 0xf0, 0x40, 0x0f];
+    let refusal = |w: &[u8]| {
+        w[0] & 0xf0 == 0x10 && w[1..4] == [0xf0, 0x01, 0x0f] // tst.w rX, #1
+            && w[5] == 0xd1 // bne
+            && w[6] == 0x01 && w[7] & 0xf8 == 0x20 // movs rY, #1
+            && w[9] & 0xf8 == 0xe0 // b
+    };
+    let mut hits = kernel.windows(IS_ROOT.len()).enumerate().filter(|(_, w)| *w == IS_ROOT).filter_map(|(i, _)| {
+        let after = i + IS_ROOT.len() + 2;
+        if kernel.get(after - 1) != Some(&0xd0) {
+            return None; // no beq
+        }
+        (after..=after + 24).step_by(2).find(|&at| kernel.get(at..at + 10).is_some_and(refusal)).map(|at| at + 4)
+    });
+    let first = hits.next();
+    if hits.next().is_some() {
+        return Err(PatchError::Ambiguous);
+    }
+    Ok(first)
+}
+
 /// Apply the patch in place, returning the patched kernelcache and where it landed.
 pub fn apply(kernel: &[u8]) -> std::result::Result<(Vec<u8>, Found), PatchError> {
     let (offset, found) = site(kernel)?;
     let mut out = kernel.to_vec();
+    if found.original.len() == 2 {
+        out[offset + 1] = 0xe0; // bne -> b, with the same target
+        return Ok((out, found));
+    }
     out[offset + ERROR_SLOT..offset + ERROR_SLOT + CLEAR_ERROR.len()].copy_from_slice(&CLEAR_ERROR);
     out[offset + BRANCH_SLOT..offset + BRANCH_SLOT + SKIP_EXIT.len()].copy_from_slice(&SKIP_EXIT);
     Ok((out, found))
@@ -100,7 +130,11 @@ pub fn apply(kernel: &[u8]) -> std::result::Result<(Vec<u8>, Found), PatchError>
 /// The pattern's file offset and the [`Found`] record for it.
 fn site(kernel: &[u8]) -> std::result::Result<(usize, Found), PatchError> {
     let mut hits = kernel.windows(PATTERN.len()).enumerate().filter(|(_, w)| *w == PATTERN).map(|(i, _)| i);
-    let offset = hits.next().ok_or(PatchError::NotFound)?;
+    let Some(offset) = hits.next() else {
+        let offset = short_branch(kernel)?.ok_or(PatchError::NotFound)?;
+        let address = vaddr(kernel, offset).ok_or(PatchError::NotMachO)?;
+        return Ok((offset, Found { address, original: kernel[offset..offset + 2].to_vec() }));
+    };
     if hits.next().is_some() {
         return Err(PatchError::Ambiguous);
     }
@@ -203,16 +237,38 @@ mod tests {
         assert_eq!(locate(&kernel), Err(PatchError::BadBranch));
     }
 
-    /// The decrypted 7.1.2 kernel (set LTM_ROOTFS_KERNEL to it): the branch resolves once, and applying changes only the
-    /// five bytes of the two slots.
+    /// 9.3.6's check, from the test of MNT_ROOTFS on.
+    const SHORT: [u8; 26] = [
+        0x90, 0xf8, 0x3d, 0x00, 0x10, 0xf0, 0x40, 0x0f, 0x08, 0xd0, // ldrb.w; tst.w r0, #0x40; beq
+        0x1b, 0xf0, 0x01, 0x0f, 0x03, 0xd1, 0x01, 0x25, 0x16, 0xe0, // tst.w fp, #1; bne; movs r5, #1; b
+        0x01, 0x25, 0x14, 0xe0, 0x4b, 0xf4,
+    ];
+
     #[test]
-    #[ignore = "set LTM_ROOTFS_KERNEL to a decrypted 7.1.2 kernelcache.mach"]
-    fn patches_the_shipped_kernel() {
-        let Ok(path) = std::env::var("LTM_ROOTFS_KERNEL") else { return };
-        let kernel = std::fs::read(path).unwrap();
+    fn patches_the_short_branch() {
+        let mut kernel = synthetic(0x1010, BRANCH);
+        kernel[0x1010..0x1010 + PATTERN.len()].fill(0);
+        kernel[0x1200..0x1200 + SHORT.len()].copy_from_slice(&SHORT);
         let (patched, found) = apply(&kernel).unwrap();
-        assert_eq!(found.address, 0x8013252e);
-        let changed: Vec<usize> = kernel.iter().zip(&patched).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
-        assert_eq!(changed.len(), 5);
+        assert_eq!((found.address, found.original), (0x8000220e, vec![0x03, 0xd1]));
+        let changed: Vec<usize> = (0..kernel.len()).filter(|&i| kernel[i] != patched[i]).collect();
+        assert_eq!((changed, patched[0x120f]), (vec![0x120f], 0xe0));
+        assert_eq!(locate(&patched), Err(PatchError::NotFound)); // nothing left to patch
+        kernel[0x1300..0x1300 + SHORT.len()].copy_from_slice(&SHORT);
+        assert_eq!(locate(&kernel), Err(PatchError::Ambiguous));
+    }
+
+    /// The iPhone 4S's decrypted kernels in LTM_ROOTFS_KERNELS (a folder with <build>/kernelcache.mach): the check resolves once in
+    /// each, and only its own bytes change.
+    #[test]
+    #[ignore = "set LTM_ROOTFS_KERNELS to a folder of decrypted kernels"]
+    fn patches_the_shipped_kernels() {
+        let Ok(folder) = std::env::var("LTM_ROOTFS_KERNELS") else { return };
+        for (build, address, bytes) in [("11D257", 0x801312c2, 5), ("12H321", 0x800d9ecc, 1), ("13G37", 0x800f1380, 1)] {
+            let kernel = std::fs::read(format!("{folder}/{build}/kernelcache.mach")).unwrap();
+            let (patched, found) = apply(&kernel).unwrap();
+            assert_eq!(found.address, address, "{build}");
+            assert_eq!(kernel.iter().zip(&patched).filter(|(a, b)| a != b).count(), bytes, "{build}");
+        }
     }
 }

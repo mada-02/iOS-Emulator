@@ -25,8 +25,6 @@ std::string Firmware::JailbreakUnavailable() const {
         return "Needs iPhone OS 2.0 or later.";
     if (board == "n72ap")   // Substrate's launchd hook hangs every boot after the first (LightTouch's TODO)
         return "Not on the iPod touch 2G yet: it wouldn't start up again after its first restart.";
-    if (board == "n94ap" && std::atoi(version.c_str()) >= 8)   // firmwarekit's kernel patches stop at iOS 7
-        return "Not on the iPhone 4S with iOS 8 or later yet.";
     return "";
 }
 
