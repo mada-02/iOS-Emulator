@@ -57,16 +57,17 @@ pub fn update(ed: &mut Editor, cache: &str, log: &dyn Fn(&str)) -> Result<()> {
         return Err(crate::unsupported!("launchd's job cache: {} bytes don't fit its {}", bytes.len(), place.len()));
     }
     shared.data[place.clone()].copy_from_slice(&padded(bytes, place.len()));
+    // The list starts in the page of its image's header, which the guest tools' OpenGLES reads in every program, as it
+    // walks the images: with that page's hash wrong, SpringBoard lost its entitlements and hung at some boots, waiting
+    // for tccd to ask about a right it had.
+    shared.sign()?;
     ed.write(cache, std::mem::take(&mut shared.data), None)?;
     log(&format!("launchd's job cache: {edited} jobs edited, {left_out} left out, added {}", added.join(", ")));
     Ok(())
 }
 
 /// A binary property list made `len` bytes long, with zeros between its objects and its offset table, so that the
-/// section keeps its size and the image's header isn't touched. The header's page is signed, and the kernel strips a
-/// process that reads a page with a wrong hash of its entitlements. Only launchd reads the list itself, but the guest
-/// tools' OpenGLES walks every image's header: SpringBoard hung at some boots, waiting for tccd to ask about a right it
-/// had, and mediaserverd crashed.
+/// section keeps its size.
 fn padded(mut list: Vec<u8>, len: usize) -> Vec<u8> {
     let field = list.len() - 8; // the trailer's last: where the offset table starts
     let table = u64::from_be_bytes(list[field..].try_into().unwrap()) as usize;

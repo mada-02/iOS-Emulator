@@ -202,35 +202,43 @@ pub fn signed(data: &[u8]) -> Result<Vec<u8>> {
     }
     let mut b = data.to_vec();
     let (start, size) = code_signature(data).ok_or_else(invalid)?;
-    if size < 12 || start > b.len().wrapping_sub(size) || be32(&b, start) != 0xFADE_0CC0 {
+    sign_in_place(&mut b, start, size)?;
+    Ok(b)
+}
+
+/// `signed`, for any file whose signature is the `size` bytes at `start` and covers what is before it: a thin Mach-O,
+/// or a dyld shared cache.
+pub fn sign_in_place(b: &mut [u8], start: usize, size: usize) -> Result<()> {
+    let invalid = || crate::error::Error::new(crate::error::Code::ActivationFailed, "Unsupported code signature");
+    if size < 12 || size > b.len() || start > b.len() - size || be32(b, start) != 0xFADE_0CC0 {
         return Err(invalid());
     }
-    let length = be32(&b, start + 4) as usize;
-    let count = be32(&b, start + 8) as usize;
+    let length = be32(b, start + 4) as usize;
+    let count = be32(b, start + 8) as usize;
     if length < 12 || length > size || count > (length - 12) / 8 {
         return Err(invalid());
     }
     let mut entries: Vec<(u32, usize)> = Vec::new();
     let mut directories = 0;
     for i in 0..count {
-        let typ = be32(&b, start + 12 + i * 8);
-        let offset = be32(&b, start + 16 + i * 8) as usize;
+        let typ = be32(b, start + 12 + i * 8);
+        let offset = be32(b, start + 16 + i * 8) as usize;
         if offset < 12 + count * 8 || offset > length - 8 {
             return Err(invalid());
         }
         let blob = start + offset;
-        let blob_length = be32(&b, blob + 4) as usize;
+        let blob_length = be32(b, blob + 4) as usize;
         if blob_length < 8 || blob_length > length - offset {
             return Err(invalid());
         }
         if typ == 0 || (0x1000..=0x1005).contains(&typ) {
-            if blob_length < 44 || be32(&b, blob) != 0xFADE_0C02 {
+            if blob_length < 44 || be32(b, blob) != 0xFADE_0C02 {
                 return Err(invalid());
             }
-            let hash_offset = be32(&b, blob + 16) as usize;
-            let special = be32(&b, blob + 24) as usize;
-            let slots = be32(&b, blob + 28) as usize;
-            let limit = be32(&b, blob + 32) as usize;
+            let hash_offset = be32(b, blob + 16) as usize;
+            let special = be32(b, blob + 24) as usize;
+            let slots = be32(b, blob + 28) as usize;
+            let limit = be32(b, blob + 32) as usize;
             let hash_size = b[blob + 36] as usize;
             let hash_type = b[blob + 37];
             let exponent = b[blob + 39] as usize;
@@ -249,12 +257,11 @@ pub fn signed(data: &[u8]) -> Result<Vec<u8>> {
             if slots != limit.div_ceil(page) {
                 return Err(invalid());
             }
-            // Scatter layouts require a different page mapping, so fail before touching disk.
-            if be32(&b, blob + 8) >= 0x20100 && (blob_length < 48 || be32(&b, blob + 44) != 0) {
+            if be32(b, blob + 8) >= 0x20100 && !hashes_in_file_order(&b[blob..blob + blob_length], slots) {
                 return Err(invalid());
             }
-            let flags = be32(&b, blob + 12);
-            put_be32(&mut b, blob + 12, flags | 2); // CS_ADHOC
+            let flags = be32(b, blob + 12);
+            put_be32(b, blob + 12, flags | 2); // CS_ADHOC
             for slot in 0..slots {
                 let lo = slot * page;
                 let hi = limit.min((slot + 1) * page);
@@ -277,11 +284,36 @@ pub fn signed(data: &[u8]) -> Result<Vec<u8>> {
         return Err(invalid());
     }
     for i in 0..count {
-        put_be32(&mut b, start + 12 + i * 8, if i < entries.len() { entries[i].0 } else { 0 });
-        put_be32(&mut b, start + 16 + i * 8, if i < entries.len() { entries[i].1 as u32 } else { 0 });
+        put_be32(b, start + 12 + i * 8, if i < entries.len() { entries[i].0 } else { 0 });
+        put_be32(b, start + 16 + i * 8, if i < entries.len() { entries[i].1 as u32 } else { 0 });
     }
-    put_be32(&mut b, start + 8, entries.len() as u32);
-    Ok(b)
+    put_be32(b, start + 8, entries.len() as u32);
+    Ok(())
+}
+
+/// Whether slot n of a code directory (version 0x20100 on) is the hash of the file's page n. It can have a scatter
+/// table, runs of pages with their first slot, and a dyld shared cache's has one run per mapping, in file order.
+fn hashes_in_file_order(directory: &[u8], slots: usize) -> bool {
+    if directory.len() < 48 {
+        return false;
+    }
+    let mut at = be32(directory, 44) as usize;
+    if at == 0 {
+        return true; // no table
+    }
+    let mut next = 0;
+    while at + 24 <= directory.len() {
+        let (count, first) = (be32(directory, at) as usize, be32(directory, at + 4) as usize);
+        if count == 0 {
+            return true;
+        }
+        if first != next || count > slots - next {
+            return false;
+        }
+        next += count;
+        at += 24;
+    }
+    false
 }
 
 /// The entitlement that gives a program a sandbox profile of its own, and an equally long name the kernel ignores.
@@ -516,6 +548,24 @@ mod tests {
         assert_eq!(&out[364..380], &bytes[364..380]); // requirements kept
         bytes[CD + 39] = 0; // invalid page exponent
         assert!(signed(&bytes).is_err());
+    }
+
+    #[test]
+    fn accepts_only_hashes_in_file_order() {
+        let directory = |runs: &[(u32, u32)]| {
+            let mut d = vec![0u8; 48 + 24 * (runs.len() + 1)]; // the last entry, all zeros, ends the table
+            put_be32(&mut d, 44, 48);
+            for (i, &(count, first)) in runs.iter().enumerate() {
+                put_be32(&mut d, 48 + 24 * i, count);
+                put_be32(&mut d, 52 + 24 * i, first);
+            }
+            d
+        };
+        assert!(hashes_in_file_order(&[0; 48], 9)); // no table
+        assert!(hashes_in_file_order(&directory(&[(4, 0), (2, 4), (1, 6)]), 9)); // a shared cache's
+        assert!(!hashes_in_file_order(&directory(&[(4, 0), (2, 5)]), 9)); // a gap
+        assert!(!hashes_in_file_order(&directory(&[(4, 0), (6, 4)]), 9)); // more pages than hashes
+        assert!(!hashes_in_file_order(&directory(&[(4, 0)])[..72], 9)); // no end
     }
 
     #[test]

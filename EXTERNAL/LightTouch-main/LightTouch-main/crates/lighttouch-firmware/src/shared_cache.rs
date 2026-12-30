@@ -70,6 +70,14 @@ impl DyldSharedCache {
         offset_in(&self.mappings, address)
     }
 
+    /// Signs the cache again after an edit, ad hoc as Apple does: the kernel checks each page a process reads, and one
+    /// with a wrong hash costs the process its entitlements.
+    pub fn sign(&mut self) -> Result<()> {
+        let start = le64(&self.data, 0x28) as usize; // its size field is 0: the signature runs to the end of the file
+        let size = self.data.len().saturating_sub(start);
+        crate::activation::sign_in_place(&mut self.data, start, size)
+    }
+
     pub fn image(&self, path: &str) -> Option<&Image> {
         self.images.iter().find(|i| i.path == path)
     }
