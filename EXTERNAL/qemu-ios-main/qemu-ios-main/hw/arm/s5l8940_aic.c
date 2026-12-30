@@ -155,6 +155,8 @@ struct S5L8940AICState {
     uint32_t hw_state[AIC_WORDS];
     uint32_t sw_state[AIC_WORDS];
     uint32_t mask[AIC_WORDS];
+    uint32_t once[AIC_WORDS];     /* vectors reported once per assertion (s5l8940_aic_report_once) */
+    uint32_t reported[AIC_WORDS]; /* those of them reported since their line rose or they were unmasked */
     uint32_t target[AIC_MAX_IRQS];
     S5L8940AICCpu cpu[AIC_MAX_CPUS];
     /*
@@ -180,6 +182,22 @@ void s5l8940_aic_sw_set(DeviceState *dev, unsigned vector)
         s->sw_state[vector / 32] |= 1u << (vector % 32);
         aic_update(s);
     }
+}
+
+/*
+ * Report a vector once, until its line drops or the kext unmasks it. A worker thread handles some interrupts: the first
+ * report soft-disables the vector and wakes the thread, and the second, as the line is still up, makes the kext mask it.
+ * A core that stalls between reading that second report and acting on it (its host thread is descheduled) finds the
+ * thread done and the vector enabled again, and takes the report for a new interrupt. AppleCDMA's memory-to-memory
+ * channels panic on one with nothing done ("CDMA M2M unexpected interrupt"). On the hardware the gap is nanoseconds.
+ * This is enough for 6.x. 7.1.2 still panicked so once ("CHN1: M2M unexpected interrupt"), by a way not found yet.
+ */
+void s5l8940_aic_report_once(DeviceState *dev, unsigned vector)
+{
+    S5L8940AICState *s = S5L8940_AIC(dev);
+
+    assert(vector < s->num_irqs);
+    s->once[vector / 32] |= 1u << (vector % 32);
 }
 
 static uint64_t aic_ticks(S5L8940AICState *s)
@@ -208,7 +226,7 @@ static unsigned aic_current_cpu(S5L8940AICState *s)
 static int aic_pending_vector(S5L8940AICState *s, unsigned c)
 {
     for (unsigned w = 0; w < DIV_ROUND_UP(s->num_irqs, 32); w++) {
-        uint32_t pend = (s->hw_state[w] | s->sw_state[w]) & ~s->mask[w];
+        uint32_t pend = (s->hw_state[w] | s->sw_state[w]) & ~s->mask[w] & ~s->reported[w];
 
         for (unsigned o = 0; o < s->num_cpus; o++) {
             if (o != c) {
@@ -253,6 +271,10 @@ static uint32_t aic_iack(S5L8940AICState *s, unsigned c)
     if (n >= 0) {
         if (!(cpu->claimed[n / 32] & (1u << (n % 32)))) {
             cpu->claimed[n / 32] |= 1u << (n % 32);
+            aic_update(s);
+        }
+        if (s->once[n / 32] & (1u << (n % 32))) {
+            s->reported[n / 32] |= 1u << (n % 32);
             aic_update(s);
         }
         return (IACK_TYPE_IRQ << IACK_TYPE_SHIFT) | n;
@@ -498,6 +520,7 @@ static void s5l8940_aic_write(void *opaque, hwaddr off, uint64_t val64, unsigned
         break;
     case AIC_MASK_CLR ... AIC_HW_STATE - 4:
         s->mask[(off - AIC_MASK_CLR) / 4] &= ~val;
+        s->reported[(off - AIC_MASK_CLR) / 4] &= ~val;
         break;
     case AIC_PER_CPU ... AIC_PER_CPU_END - 4: {
         unsigned bc = (off - AIC_PER_CPU) / AIC_PER_CPU_STRIDE;
@@ -565,6 +588,7 @@ static void s5l8940_aic_set_irq(void *opaque, int n, int level)
         s->hw_state[n / 32] |= bit;
     } else {
         s->hw_state[n / 32] &= ~bit;
+        s->reported[n / 32] &= ~bit;
     }
     aic_update(s);
 }
@@ -577,6 +601,7 @@ static void s5l8940_aic_reset(DeviceState *dev)
     s->fiq_ready = false;
     memset(s->sw_state, 0, sizeof(s->sw_state));
     memset(s->mask, 0xff, sizeof(s->mask));          /* everything masked */
+    memset(s->reported, 0, sizeof(s->reported));
     memset(s->target, 0, sizeof(s->target));
     s->tick_base_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     for (unsigned c = 0; c < AIC_MAX_CPUS; c++) {
@@ -662,7 +687,7 @@ static const VMStateDescription vmstate_s5l8940_aic_cpu = {
 
 static const VMStateDescription vmstate_s5l8940_aic = {
     .name = TYPE_S5L8940_AIC,
-    .version_id = 2,
+    .version_id = 3,
     .minimum_version_id = 2,
     .fields = (const VMStateField[]) {
         VMSTATE_INT64(tick_base_ns, S5L8940AICState),
@@ -671,6 +696,7 @@ static const VMStateDescription vmstate_s5l8940_aic = {
         VMSTATE_UINT32_ARRAY(hw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(sw_state, S5L8940AICState, AIC_WORDS),
         VMSTATE_UINT32_ARRAY(mask, S5L8940AICState, AIC_WORDS),
+        VMSTATE_UINT32_ARRAY_V(reported, S5L8940AICState, AIC_WORDS, 3),
         VMSTATE_UINT32_ARRAY(target, S5L8940AICState, AIC_MAX_IRQS),
         VMSTATE_STRUCT_ARRAY(cpu, S5L8940AICState, AIC_MAX_CPUS, 1,
                              vmstate_s5l8940_aic_cpu, S5L8940AICCpu),

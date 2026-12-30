@@ -346,9 +346,14 @@ impl Board {
         Board { dot_pitch: Some(132), ..Board::a5(Board::base(1024, 768, 270, 1, 0x04, "MC769")) }
     }
 
-    /// The A5 (S5L8940X): its own clocks, the NAND a PPN store, the NVRAM on it, no NOR.
+    /// The 2012 iPad 2: -M iPad-2-2012, model MC769 too, on the S5L8942X (Apple's smaller A5).
+    pub fn k93a() -> Board {
+        Board { board_id: 0x06, platform_name: "s5l8942x", chip_id: 0x8942, ..Board::k93() }
+    }
+
+    /// The A5s (S5L8940X, S5L8942X): their own clocks, the NAND a PPN store, the NVRAM on it, no NOR.
     pub fn is_a5(&self) -> bool {
-        self.platform_name == "s5l8940x"
+        matches!(self.platform_name, "s5l8940x" | "s5l8942x")
     }
 
     /// By the catalog's board name (K48Recipe.a4): K48 for anything else.
@@ -356,6 +361,7 @@ impl Board {
         match board {
             "n94ap" => Board::n94(),
             "k93ap" => Board::k93(),
+            "k93aap" => Board::k93a(),
             "n81ap" => Board::n81(),
             "n90ap" => Board::n90(),
             "n88ap" => Board::n88(),

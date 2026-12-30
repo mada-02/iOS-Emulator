@@ -365,6 +365,9 @@ static int lis302dl_send(I2CSlave *i2c, uint8_t data)
     }
 
     /* a data byte written to the current register */
+    if (lis302dl_debug()) {
+        TRACE_PRINTF(trace_lis302dl_log, "%s: write 0x%02x to reg 0x%02x\n", __func__, data, s->cmd);
+    }
     switch (s->cmd & 0x7f) {
         case ACCEL_CTRL_REG1: s->ctrl_reg1 = data; break;
         case ACCEL_CTRL_REG2:
@@ -385,11 +388,7 @@ static int lis302dl_send(I2CSlave *i2c, uint8_t data)
                                     ACCEL_CTRL_REG2_BOOT_LIS331 : ACCEL_CTRL_REG2_BOOT);
             break;
         case ACCEL_CTRL_REG3: s->ctrl_reg3 = data; break;
-        default:
-            if (lis302dl_debug()) {
-                TRACE_PRINTF(trace_lis302dl_log, "%s: write 0x%02x to reg 0x%02x\n", __func__, data, s->cmd);
-            }
-            break;
+        default: break;
     }
     s->cmd++;
     return 0;

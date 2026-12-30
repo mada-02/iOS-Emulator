@@ -56,6 +56,9 @@ struct BootOptions {
 // NOR image on first boot) and returns the engine's command line, argv[0] included.
 std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &options);
 
+// Whether this app can start the board. The functions below and BuildBootArgs throw for one it can't.
+bool KnownBoard(const std::string &board);
+
 // Boards that boot from their SecureROM need the boot ROM file; later boards don't.
 bool NeedsBootrom(const std::string &board);
 

@@ -35,6 +35,8 @@ const std::vector<Firmware> &Catalog() {
         for (const auto &entry : json.at("entries")) {
             if (entry.value("status", "") == "coming_soon" || !entry.contains("source"))
                 continue;
+            if (!KnownBoard(entry.at("board")))   // a catalog newer than this exe
+                continue;
             Firmware f;
             f.id = entry.at("id");
             f.board = entry.at("board");
@@ -71,7 +73,7 @@ const std::vector<Firmware> &Catalog() {
         // Devices in the order they came out, each one's versions oldest first.
         static const std::vector<std::string> order = {"iPod1,1",   "iPod2,1",   "iPod3,1",   "iPod4,1", "iPhone1,1",
                                                        "iPhone1,2", "iPhone2,1", "iPhone3,1", "iPhone4,1",
-                                                       "iPad1,1",   "iPad2,1"};
+                                                       "iPad1,1",   "iPad2,1",   "iPad2,4"};
         auto rank = [](const Firmware &f) {
             return std::find(order.begin(), order.end(), f.productType) - order.begin();
         };

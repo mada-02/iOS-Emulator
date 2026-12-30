@@ -1035,6 +1035,7 @@ static const QemuIosDeviceInfo ios_devices[] = {
     /* the A5 (hw/arm/s5l8940.c, experimental): no baseband model, so no cellular */
     { "iPhone-4S",     "n94ap",  640,  960, 2, 0, false, true,  true,  false, A4_PANEL },
     { "iPad-2",        "k93ap", 1024,  768, 1, 1, false, true,  true,  false, A4_PANEL },
+    { "iPad-2-2012",   "k93aap", 1024, 768, 1, 1, false, true,  true,  false, A4_PANEL },
 };
 
 const QemuIosDeviceInfo *qemu_ios_device_info(const char *machine)

@@ -2,7 +2,7 @@
 
 Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3.6) first. State as of 2026-12-29.
 
-**Next: the other A5 devices. The iPad 2 Wi-Fi runs 6.1.3; what comes after it is in `../other-a5/README.md`.** The machine is now a row of a table there and
+**Next: `../other-a5/README.md`. Two of its open problems are the 4S's too: a kernel panic in the AES DMA early in a boot, and iOS 7 and later not turning.** The machine is now a row of a table there and
 here (`hw/arm/s5l8940.c`, was `n94.c`), the PMU model holds both parts (`s5l8940_pmu.c`, was `s5l8940_d1881.c`), and firmwarekit's
 `n94_recipe.rs` and `n94nand.rs` are `a5_recipe.rs` and `a5nand.rs`: older notes below use the old names. 9.3.6's frame rate is good enough for
 now (the user's call), so problem 3 below waits.

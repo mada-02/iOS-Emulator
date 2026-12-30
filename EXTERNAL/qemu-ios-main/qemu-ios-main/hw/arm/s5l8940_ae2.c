@@ -46,6 +46,7 @@
 OBJECT_DECLARE_SIMPLE_TYPE(S5L8940AE2State, S5L8940_AE2)
 
 #define AE2_NREGS           (0x1000 / 4)
+#define AE2_CFG_SIZE        0x2000      /* two pages on the S5L8942 (ae2-version 2), one on the S5L8940 */
 
 #define CTRL_RUN            0x04        /* bit 0: the core runs (0x003f0003) */
 #define CTRL_FW_BASE        0x08
@@ -85,7 +86,7 @@ struct S5L8940AE2State {
     qemu_irq irq;
     uint32_t window_offset;     /* AE2 address - AP physical address of DRAM */
 
-    uint32_t ctrl[AE2_NREGS], mbox[AE2_NREGS], pwr[AE2_NREGS], cfg[AE2_NREGS];
+    uint32_t ctrl[AE2_NREGS], mbox[AE2_NREGS], pwr[AE2_NREGS], cfg[AE2_CFG_SIZE / 4];
     bool running;
     uint32_t fw_base;
     uint32_t fw_config;         /* 'cnfg' physical address, 0 until found */
@@ -417,7 +418,7 @@ static void s5l8940_ae2_init(Object *obj)
     memory_region_init_io(&s->ctrl_mr, obj, &ae2_ctrl_ops, s, "s5l8940.ae2.ctrl", 0x1000);
     memory_region_init_io(&s->mbox_mr, obj, &ae2_mbox_ops, s, "s5l8940.ae2.mbox", 0x1000);
     memory_region_init_io(&s->pwr_mr, obj, &ae2_pwr_ops, s, "s5l8940.ae2.pwr", 0x1000);
-    memory_region_init_io(&s->cfg_mr, obj, &ae2_cfg_ops, s, "s5l8940.ae2.cfg", 0x1000);
+    memory_region_init_io(&s->cfg_mr, obj, &ae2_cfg_ops, s, "s5l8940.ae2.cfg", AE2_CFG_SIZE);
     memory_region_init_ram(&s->sram, obj, "s5l8940.ae2.sram", AE2_SRAM_SIZE, &error_fatal);
     sysbus_init_mmio(sbd, &s->ctrl_mr);
     sysbus_init_mmio(sbd, &s->mbox_mr);
@@ -441,7 +442,7 @@ static const VMStateDescription vmstate_s5l8940_ae2 = {
         VMSTATE_UINT32_ARRAY(ctrl, S5L8940AE2State, AE2_NREGS),
         VMSTATE_UINT32_ARRAY(mbox, S5L8940AE2State, AE2_NREGS),
         VMSTATE_UINT32_ARRAY(pwr, S5L8940AE2State, AE2_NREGS),
-        VMSTATE_UINT32_ARRAY(cfg, S5L8940AE2State, AE2_NREGS),
+        VMSTATE_UINT32_ARRAY(cfg, S5L8940AE2State, AE2_CFG_SIZE / 4),
         VMSTATE_BOOL(running, S5L8940AE2State),
         VMSTATE_UINT32(fw_base, S5L8940AE2State),
         VMSTATE_UINT32(fw_config, S5L8940AE2State),

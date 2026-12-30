@@ -1,4 +1,4 @@
-//! A5Board: the iPhone 4S (n94ap, recipe "n94") and the iPad 2 (k93ap, "k93"), both experimental, on the engine's
+//! A5Board: the iPhone 4S (n94ap, recipe "n94") and the iPad 2 (k93ap, "k93"; k93aap, "k93a"), all experimental, on the engine's
 //! hw/arm/s5l8940.c. The machine and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu),
 //! which first booted the 4S.
 //!

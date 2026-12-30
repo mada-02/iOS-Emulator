@@ -74,16 +74,20 @@ QemuIosPortableBoard Engine::FindBoard(const std::string &board) const {
 //   the A5 ones (iPhone 4S and iPad 2, experimental) too, from a kboot bundle and a PPN NAND page store.
 enum class Family { S5L8900, S5L8720, A4, A5 };
 
+static const std::map<std::string, Family> kBoardFamilies = {
+    {"n45ap", Family::S5L8900}, {"m68ap", Family::S5L8900}, {"n72ap", Family::S5L8720},
+    {"n18ap", Family::A4},      {"n81ap", Family::A4},      {"n88ap", Family::A4},
+    {"n90ap", Family::A4},      {"k48ap", Family::A4},      {"n94ap", Family::A5},
+    {"k93ap", Family::A5},      {"k93aap", Family::A5},
+};
+
+bool KnownBoard(const std::string &board) { return kBoardFamilies.contains(board); }
+
 static Family BoardFamily(const std::string &board) {
-    if (board == "n45ap" || board == "m68ap")
-        return Family::S5L8900;
-    if (board == "n72ap")
-        return Family::S5L8720;
-    if (board == "n18ap" || board == "n81ap" || board == "n88ap" || board == "n90ap" || board == "k48ap")
-        return Family::A4;
-    if (board == "n94ap" || board == "k93ap")
-        return Family::A5;
-    throw std::runtime_error("No boot route for the board " + board);
+    const auto found = kBoardFamilies.find(board);
+    if (found == kBoardFamilies.end())
+        throw std::runtime_error("No boot route for the board " + board);
+    return found->second;
 }
 
 bool NeedsBootrom(const std::string &board) {
@@ -91,7 +95,7 @@ bool NeedsBootrom(const std::string &board) {
     return family == Family::S5L8900 || family == Family::S5L8720;
 }
 
-bool Experimental(const std::string &board) { return board == "n94ap" || board == "k93ap"; }
+bool Experimental(const std::string &board) { return KnownBoard(board) && BoardFamily(board) == Family::A5; }
 
 std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &options) {
     const Json lock = device.Lock();

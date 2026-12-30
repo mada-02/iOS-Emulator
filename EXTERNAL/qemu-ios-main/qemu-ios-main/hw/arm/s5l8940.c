@@ -1,5 +1,6 @@
 /*
- * The Apple S5L8940X ("A5") boards, two Cortex-A9s: iPhone 4S (N94AP, -M iPhone-4S) and iPad 2 (K93AP, -M iPad-2).
+ * The Apple S5L8940X ("A5") boards, two Cortex-A9s: iPhone 4S (N94AP, -M iPhone-4S), iPad 2 (K93AP, -M iPad-2)
+ * and, on the S5L8942X, the 2012 iPad 2 (K93AAP, -M iPad-2-2012).
  * What differs per board is its S5L8940Board; the rest of the file is the SoC.
  *
  * The kernel is entered directly, with no boot ROM or iBoot. A peripheral
@@ -81,7 +82,8 @@ typedef struct S5L8940Board {
     uint32_t pmu_gpio_levels;            /* the PMU's GPIO inputs that rest high */
     const MTSensorProfile *mt_profile;   /* the sensor the digitizer reports */
     bool touch_landscape;                /* a portrait digitizer under a panel that scans landscape */
-    uint16_t volup, voldown, ringer;     /* the buttons that aren't on the same GPIO everywhere (S5L8930_GPIO_PIN) */
+    uint16_t mt_atn;                     /* the digitizer's interrupt, and the buttons that aren't on the same GPIO */
+    uint16_t volup, voldown, ringer;     /* everywhere: port << 8 | pin (S5L8930_GPIO_PIN) */
     uint16_t gauge_mah;
     BCMSDIOChip wifi;                    /* the chip as AppleBCMWLAN matches it, but for its address (wifi-mac=) */
     bool wifi_on_usb;                    /* on the EHCI's port 3 (HSIC), else an SDIO card */
@@ -106,6 +108,7 @@ static const S5L8940Board s5l8940_n94 = {
     .accel_dt = "ff00000000ff00000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
     .mt_profile = &mt_profile_n94,
+    .mt_atn = 0x205,
     .volup = 0x003, .voldown = 0x002, .ringer = 0x004,
     .gauge_mah = 1432,
     /* A BCM4330 B2: the module's strings (chip, then board) pick "N94 UNO3 - 4330b2 - Murata". */
@@ -117,6 +120,16 @@ static const S5L8940Board s5l8940_n94 = {
     },
     .wifi_on_usb = true,
 };
+
+/* A BCM4329 C0: "K94 Second - 4329c0", the module all the iPad 2s share. */
+#define IPAD2_WIFI { \
+    .manfid = 0x02d0, .prodid = 0x4329,                                                             \
+    .chipid = 0x00044329,                /* rev 4 = C0 (k93 10B329 0x80af8e46) */                   \
+    .sdiod_base = 0x18011000,                                                                       \
+    .vers1 = { "", "", "s=C0", "P=K94" },                                                           \
+    .no_common_funce = true,                                                                        \
+    .fw_version = "wl0: Oct 26 2012 00:32:16 version 4.221.122",   /* 10B329's 4329c0/second.bin */ \
+}
 
 /* The iPad 2 with Wi-Fi only. Its prox,ad7147a (i2c1 0x2c) isn't modeled: nothing answers, and its driver gives up. */
 static const S5L8940Board s5l8940_k93 = {
@@ -135,17 +148,36 @@ static const S5L8940Board s5l8940_k93 = {
     .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */
     .mt_profile = &mt_profile_k93,
     .touch_landscape = true,
+    .mt_atn = 0x205,
     .volup = 0x701, .voldown = 0x703, .ringer = 0x602,
     .gauge_mah = 6930,
-    /* A BCM4329 C0: "K94 Second - 4329c0", the module all the iPad 2s share. */
-    .wifi = {
-        .manfid = 0x02d0, .prodid = 0x4329,
-        .chipid = 0x00044329,                /* rev 4 = C0 (k93 10B329 0x80af8e46) */
-        .sdiod_base = 0x18011000,
-        .vers1 = { "", "", "s=C0", "P=K94" },
-        .no_common_funce = true,
-        .fw_version = "wl0: Oct 26 2012 00:32:16 version 4.221.122",   /* 10B329's 4329c0/second.bin */
+    .wifi = IPAD2_WIFI,
+};
+
+/*
+ * The 2012 iPad 2: the same board around an S5L8942X, a smaller A5. The kernel takes the new chip's DMA channels from
+ * the device tree; what the machine sees is other pins, and the compass on i2c2 (there is no i2c1).
+ */
+static const S5L8940Board s5l8940_k93a = {
+    .desc = "iPad 2 Wi-Fi, 2012 (K93AAP, S5L8942X)",
+    .board_id = 0x06,
+    .i2c = {
+        { 0, 0x3c, TYPE_S5L8940_D1946 },
+        { 0, 0x4a, TYPE_CS42L63 },
+        { 2, 0x0e, TYPE_S5L8930_AK8975 },
+        { 2, 0x19, TYPE_LIS302DL },
+        { 2, 0x39, TYPE_S5L8930_TSL2581 },
+        { 2, 0x68, TYPE_S5L8930_L3G4200D },
     },
+    .accel_dt = "00010000ff0000000000ff00",
+    .gyro_dt = "ff00000000ff000000000100",
+    .pmu_gpio_levels = 1 << 0xe,
+    .mt_profile = &mt_profile_k93,
+    .touch_landscape = true,
+    .mt_atn = 0x1003,
+    .volup = 0x002, .voldown = 0x003, .ringer = 0x004,
+    .gauge_mah = 6930,
+    .wifi = IPAD2_WIFI,
 };
 
 #define TYPE_S5L8940_MACHINE "s5l8940-machine"
@@ -994,6 +1026,9 @@ static void s5l8940_init(MachineState *machine)
     for (i = 1; i < S5L8930_CDMA_CHANNELS; i++) {
         sysbus_connect_irq(sbd, i, s5l8940_irq(s, S5L8940_IRQ_CDMA(i)));
     }
+    for (i = 1; i <= 2; i++) {                      /* the memory-to-memory pair (AES) */
+        s5l8940_aic_report_once(s->aic, S5L8940_IRQ_CDMA(i));
+    }
 
     /*
      * The IOP, high-level (hw/arm/s5l8940_iop.c): AppleA5IOP's control block at
@@ -1238,7 +1273,7 @@ static void s5l8940_init(MachineState *machine)
      * spi1 and the multitouch digitizer on it: the A4 SPI block (AppleSamsungSPI drives the same
      * Samsung IP) and the multitouch model with the board's sensor. The 4S's kernel sends N94.mtprops'
      * N1F56 firmware (56264 bytes) in one CDMA burst into TXDATA, so the TX FIFO holds 64 KiB. ATN
-     * interrupts on GPIO 0x15; its reset and the PMU's LDOs are not modeled (it is always powered).
+     * interrupts on the board's mt_atn; its reset and the PMU's LDOs are not modeled (it is always powered).
      */
     dev = qdev_new(TYPE_IPOD_TOUCH_SPI);
     qdev_prop_set_uint8(dev, "index", 1);
@@ -1251,7 +1286,7 @@ static void s5l8940_init(MachineState *machine)
     s->mt = IPOD_TOUCH_SPI(dev)->mt;
     s->mt->profile = s->board->mt_profile;
     qdev_connect_gpio_out_named(DEVICE(s->mt), "atn", 0,
-                                qdev_get_gpio_in(s->gpio, S5L8940_GPIO_MT_ATN));
+                                qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->mt_atn)));
     qemu_add_mouse_event_handler(s5l8940_mouse_event, s, 1, "A5 Touchscreen");
     qemu_input_handler_register(s->gpio, &s5l8940_kbd_handler);
     qemu_input_handler_register(s->gpio, &s5l8940_mtt_handler);
@@ -1521,6 +1556,11 @@ static const TypeInfo s5l8940_board_types[] = {
         .parent = TYPE_S5L8940_MACHINE,
         .class_init = s5l8940_board_class_init,
         .class_data = &s5l8940_k93,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-2-2012"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_k93a,
     },
 };
 
