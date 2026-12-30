@@ -2,7 +2,13 @@
 
 Goal: every A5 device up to its last iOS, the iPhone 4S (`n94ap`, iOS 5.0 to 9.3.6) first. State as of 2026-12-29.
 
-## Where it was left (2026-12-29, framerate and jailbreak session)
+## Where it was left (2026-12-29, second session: the second-boot hang, and jailbreaking 8.x and 9.x)
+
+9.3.6 starts again after its first boot, and 8.4.1 and 9.3.6 can be jailbroken: Cydia, a writable root, AFC2 and `.deb`
+installs, without Substrate. The app offers it. Only firmwarekit and the app changed, not the engine, so save states still
+load. A device needs preparing again to get either. Take the open problems below next.
+
+## The session before (2026-12-29, framerate and jailbreak)
 
 The home screen was slow because **CoreAnimation flushed its whole 640x960 display surface back from the GPU at every
 `glFlush`** (14 a frame on 9.3.6). A new **deferred-scanout** path (`gles-host-scanout.c.inc`) leaves the panel's surfaces
@@ -18,9 +24,6 @@ for a *development* shared cache, so Apple's OpenGLES loaded instead of ours. Fi
 (`take_any_cache_for_development`), not the cache itself. And **`--swipe` was capped at ~21 moves/s**, so no measurement
 above 21 fps was possible before; it now drives the finger at 60 Hz (`src/main.cpp`).
 
-**Top open problem: the 9.3.6 intermittent second-boot hang (problem 1).** Precisely root-caused this session but not
-fixed. The headline framerate work and the dyld/software-render fix are solid and shippable.
-
 This session rebuilt the engine and firmwarekit and ran `build.sh install`, so a new `EngineVersion()` **breaks old save
 states** (expected). Devices prepared this session: 970 (9.3.6), 850 (8.4.1); jailbroken 614 (6.1.3), 713 (7.1.2).
 
@@ -32,59 +35,41 @@ states** (expected). Devices prepared this session: 970 (9.3.6), 850 (8.4.1); ja
 | 5.1.1 (9B206) | yes | home screen | yes | yes | yes | - | not tried |
 | 6.1.3 (10B329) | yes | home screen | yes | yes | yes | yes | **yes, verified** |
 | 7.0 (11A465) | yes | lock screen | not checked | yes | not checked | - | not tried |
-| 7.1.2 (11D257) | yes | home screen | yes | yes | yes | yes | boots; Cydia/Substrate not yet checked |
-| 8.4.1 (12H321) | yes | home screen | yes | yes | yes | **yes, 42 fps** | no (kernel patches don't fit 8.x) |
+| 7.1.2 (11D257) | yes | home screen | yes | yes | yes | yes | **yes**, no Substrate |
+| 8.4.1 (12H321) | yes | home screen | yes | yes | yes | **yes, 42 fps** | **yes**, no Substrate |
 | 9.0 (13A344) | yes | never booted | - | - | - | - | - |
-| 9.3.6 (13G37) | yes | home screen* | yes | yes | yes | yes (~12 fps) | no (kernel patches don't fit 9.x) |
+| 9.3.6 (13G37) | yes | home screen* | yes | yes | yes | yes (~12 fps) | **yes**, no Substrate |
 
-*9.3.6's first boot reaches the home screen; its **second** boot hangs intermittently (problem 1). The GL column means
-CoreAnimation composites through the host GPU (was software before this session on 8.x/9.x).
+*9.3.6's second boot used to stay at the Apple logo; devices prepared since the shared cache is signed again (below) start.
+The GL column means CoreAnimation composites through the host GPU (it was software on 8.x and 9.x).
 
 **Framerate (this session):** the deferred-scanout fix verified on 8.4.1 (3.4 -> 42 fps) and on 9.3.6 from a snapshot
 (~10 -> ~12). Measure with `tools/fps.ps1` from a `home` snapshot; A/B with `LT_SCANOUT_DEFER=off`. 6.1.3 was already fast
 (no GPU compositing path like 8/9's).
 
-**Jailbreak (this session):** 6.1.3 fully verified (Cydia, 116 dpkg packages, MobileSubstrate loaded, AFC2, writable
-root, respring-survived -- `tools/jb.py`). 7.1.2 prepared jailbroken and boots (sandbox + rootfs kernel patches both fit).
-8.x/9.x: the sandbox patch's `bad opcode` string is present but the rootfs-remount pattern differs; **new kernel patches
-are the remaining jailbreak work.** `tools/jbfit.py` checks the patch patterns against a kernel.
-
+**Jailbreak:** 6.1.3 has everything, Substrate included (`tools/jb.py`). 7.1.2, 8.4.1 and 9.3.6 were checked for Cydia's own
+setup (`dpkg -l` goes from 30 packages to 133 or so), a writable root and a `.deb` install; 8.4.1 and 9.3.6 also for Cydia
+opening, and 8.4.1 for AFC2 listing `/`. Cydia's repositories weren't tried (the test runs have the internet off). Their
+bootstrap has no Substrate, so tweaks don't load: a Substrate that starts at boot on 7.x and later is what's missing.
+A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes before its first lock screen.
 **Not checked:** installing an app on 8.x/9.x, the window (only `--run` used), devices other than the 4S/iPhone 4.
 
 ## Open problems, in the order to take them
 
-1. **9.3.6's second boot hangs intermittently (the headline open problem).** The *first* boot of a freshly prepared 9.3.6
-   reaches the home screen; a *second* boot from the populated `state\` often stays at the Apple logo. Root-caused this
-   session: **SpringBoard (pid 45) and backboardd (pid 60) lose `CS_VALID`** when they touch page +0 (the Mach-O header) of
-   `/System/Library/Caches/com.apple.xpcd/xpcd_cache.dylib` inside the dyld shared cache -- they lose their entitlements with
-   it, and SpringBoard then waits forever for `tccd` to answer a permission prompt it should be entitled to show
-   (`TCCAccessRequest`; mediaserverd also crashes). The cause: **firmwarekit edits the shared cache
-   (`launchd_cache::update`, the AppSync `MISValidateSignature` patch, the dyld override) but never re-signs it**, so the
-   edited pages' hashes no longer match the cache's one code-signature region. `cs_enforcement_disable=1` keeps most
-   processes alive, but a lost `CS_VALID` still strips entitlements. Our guest OpenGLES walks every image's header, which is
-   what makes SpringBoard/backboardd fault page +0. The guest tools walk the header; the cache is edited: one of those has to
-   give.
-   - This session's `launchd_cache::update` padding (keep the job-list section's exact byte length, don't rewrite the section
-     header's size field) reduced the changed pages but **did not fix +0** -- the header page still differs for a reason
-     other than the size field. The proper fix is to **re-sign the shared cache's CodeDirectory for the pages firmwarekit
-     changes** (firmwarekit has the cache bytes; `shared_cache.rs` has no signing code today), or to stop the guest tools from
-     touching the edited images' headers.
-   - It is **pre-existing**, not a regression: devices prepared before this session (936/939, and 961/962 from the older
-     firmwarekit) show the same two pages invalidated. Tools: `tools/badpages.py` / `tools/badpages.ps1` trace every
-     invalidated page by process over a boot; `tools/cscheck.py` checks a Mach-O's own page hashes (all guest tools pass, so
-     the problem is the cache, not what we install).
-2. **A kernel panic on 9.3.6,** once in six first boots: `vm_page_check_pageable_safe: trying to add page from compressor
+1. **A kernel panic on 9.3.6,** once in six first boots: `vm_page_check_pageable_safe: trying to add page from compressor
    object`, 3.5 minutes in. A kernel thread touched compressor memory with no page behind it; why isn't known. iOS restarted
    and went on. Catch it with a breakpoint on `panic` (0x80020ec0), `bp.py`.
-3. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
+2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
    doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2` (homesnap.ps1 -Trust, jb.py and fps.ps1 do this).
-4. **Finish 9.3.6's framerate.** 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
+3. **Finish 9.3.6's framerate.** 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
    find the second compositor path. Suspects still open: iOS 9's blur, `it_typein` polling every process every 25 ms, the
    guest GL call lock (`gles_call_lock`), indexing after the first boot.
-5. **8.x/9.x jailbreak kernel patches** (`sandbox_patch.rs` rootfs pattern, `k48_recipe::jailbreak_kernel`): the 8.4.1/9.3.6
-   kernels keep the `bad opcode` sandbox string but the rootfs-remount byte pattern differs. Then jailbreaking on 5.x, and
-   the other A5s: iPad 2, iPod touch 5, iPad mini (the last two a BCM4334, USB `0a5c:bd1a`, for `bcm43xx_usb.c`).
-6. **Wrong checksums:** 5.0's catalog SHA-1 was wrong; fixed, but untested downloads could share the fault.
+4. **9.3.6's `mediaserverd` crashes** (`launchctl list` shows `-6`), jailbroken or not, and launchd starts it again. It isn't
+   the page hashes, which are right now. Start from its crash report (`crash.ps1`). 8.4.1's runs.
+5. **Now and then iOS doesn't halt in the 35 s it gets** (one of about ten 9.3.6 stops, from a working lock screen with
+   another device running beside it).
+6. **Jailbreak:** Substrate from 7.x on, then 5.x, then the other A5s: iPad 2, iPod touch 5, iPad mini (the last two a
+   BCM4334, USB `0a5c:bd1a`, for `bcm43xx_usb.c`).7. **Wrong checksums:** 5.0's catalog SHA-1 was wrong; fixed, but untested downloads could share the fault.
 
 Apart from the 4S, an idea the user asked about: an old iPod look for the window. It needs no Qt: ImGui can draw it (a small
 theme file with a glossy bar, list rows and a title bar). Not started; ask first whether the sidebar changes too.
@@ -94,7 +79,22 @@ minutes there, and 5 to 6 on 8.4.1 and 9.3.6.
 
 ## What was found and changed
 
-This session (framerate, software-render, jailbreak):
+The second session (the hang, the jailbreak):
+
+- **The root remount check on 8.x and 9.x** is 7.x's, compiled to a short branch: `bne` over "error = EPERM, leave".
+  `rootfs_patch::short_branch` finds it by its shape and makes it a `b`, one byte (0x800d9ecc on 8.4.1, 0x800f1380 on 9.3.6).
+  The sandbox patch fitted as it was: 8.4.1's `sb_evaluate` has an early "allow" exit that writes the same result.
+- **AFC2 on 8.x and later:** there is no `Lockdown/Services.plist`; the list is XML inside `lockdownd`. `cydia::with_service`
+  adds to it in place, with the room its indentation takes. (`/Library/Lockdown/ServiceAgents` is read only on disk images.)
+- **Cydia never set itself up on 8.x** because launchd no longer reads `/Library/LaunchDaemons`. The boot job
+  `com.qemu.it-daemons` loads the folder, which also covers daemons that packages add.
+- **`.deb` installs on 8.x and later** failed as "The guest tools aren't answering": `launchctl submit` is refused there (126,
+  "Request type is no longer supported"). The worker writes a job file and uses `launchctl load`, on every version.
+- **"Invalid HostID"** for good, on iOS 7 and later, once iOS didn't know the PC's pairing record: after an erase, or a save
+  state from before the pairing. The app now drops the record and pairs again (`Lockdown` in `services.cpp`). Test runs from a
+  snapshot cause it too, as they pair a copy of the device that is thrown away.
+
+The first session (framerate, software-render, jailbreak):
 
 - **Deferred scanout (`gles-host-scanout.c.inc`, new):** CoreAnimation renders into the surface the display scans out and
   `glFlush`es it many times a frame; each flush copied the whole 640x960 surface back from the GPU (half the wall time). The
@@ -104,16 +104,20 @@ This session (framerate, software-render, jailbreak):
 - **9.3.6 drew in software:** iOS 9's dyld obeys `enable-dylibs-to-override-cache` only for a *development* shared cache, so
   Apple's OpenGLES loaded, found no GPU, and composited on the CPU. `system_edits::take_any_cache_for_development` patches
   dyld's cache-type test (`ldrd r0,r1,[r0,#0x68]; orrs r0,r1` -> answer "development"; 3 sites on 9.x, none on 8.x) instead of
-  editing the cache's own type byte, which would (see problem 1) break every process's page hash. Replaces the earlier
+  editing the cache's own type byte, which broke every process's page hash. Replaces the earlier
   attempt that edited the cache byte and caused a worse hang.
 - **`--swipe` paced at 60 moves/s** (`src/main.cpp`), with `timeBeginPeriod(1)`; it was 25/s, capping every drag at ~21 fps.
 - **Snapshot GL surfaces keep their page lists** (`gles-host-snapshot.c.inc`, SNAP_VERSION 5): a restored surface was
   untracked until its next bind, so the panel's surface (bound once) was copied back at every flush through a possibly
   read-only mapping. Also `gles_surface_resolve` now retries the page map when the walk just misses a page the other core
   mapped, instead of giving the surface up for good.
-- **`launchd_cache::update` keeps the job-list section's exact byte length** (`padded`, keeps zeros between the plist's
-  objects and its offset table) instead of shrinking it and rewriting the section-header size field. Reduces the shared-cache
-  pages it changes -- a partial step toward problem 1, not a fix.
+- **9.3.6's second boot hung at the Apple logo** because firmwarekit edited launchd's job list in the dyld shared cache without
+  signing the cache again. The list starts at +0x640 of `xpcd_cache.dylib`, in the same page as its Mach-O header, and our guest
+  OpenGLES reads every image's header: SpringBoard and backboardd read a page with a wrong hash, lost `CS_VALID` and their
+  entitlements with it, and SpringBoard waited forever for `tccd` to ask about a right it had. `DyldSharedCache::sign` now
+  hashes the cache again, ad hoc as Apple's is. Its code directory has a scatter table, which the signer accepts when the
+  hashes are in file order (`hashes_in_file_order`). Checked with `badpages.ps1`: 51 pages in 3 processes before, none after;
+  and with `second.ps1`: 3 of 3 second boots reach the lock screen. Older devices keep the bug: prepare them again.
 - **GL timing instrumentation:** `LT_GL_THREAD_LOG` now reports on flush/finish too (not only present, which the 4S never
   calls) and prints per-surface readback totals; `gles-host.c` counts writeback time per surface size.
 
@@ -196,12 +200,14 @@ tools\homesnap.ps1 -Device 940 -Trust                 real boot, unlock (answers
 tools\boots.ps1 -Runs "961:app21,962:app22"           real boots side by side, screenshots in a row (A/B across builds)
 tools\jb.py 614 [app] [snapshot]                       is a jailbroken device whole? Cydia, dpkg, Substrate, root, AFC2
 tools\ask.py 940 app snapshot [@t] "cmd..."            send shell/JSON requests to a snapshot and print replies (quotes JSON right)
-tools\badpages.py / badpages.ps1                       pages that cost a 9.3.6 process its CS_VALID, by process (problem 1)
+tools\badpages.py / badpages.ps1                       pages that cost a 9.3.6 process its CS_VALID, by process (should be none)
+tools\dsccheck.py CACHE...                             the same check for a whole shared cache file, bad pages named by image
+tools\second.ps1 -Device 980 -Runs 3                   second boots from the state a first boot left, woken with Home at the end
 tools\cscheck.py FILE...                               are a Mach-O's own signed page hashes right? (every fat slice)
 tools\symb.py cache report.ips                          an iOS crash report's threads named from the shared cache
 tools\ksym.py / kdis.py kernel                          a decrypted kernel's symbols / Thumb disassembly from an address
 tools\cxr.py cache image addr...                        shared-cache code that makes or calls an address (movw/movt/add pc, bl)
-tools\jbfit.py kernel...                               do the jailbreak kernel patch patterns (sandbox, rootfs) fit?
+tools\jbfit.py kernel...                               does 7.1.2's remount pattern fit a kernel, and code shaped like it
 ```
 
 Not for comparisons: `-Prof`, `LT_GL_THREAD_LOG` and the samplers all cost speed. A/B with `LT_SCANOUT_DEFER=off`.
@@ -209,7 +215,8 @@ Not for comparisons: `-Prof`, `LT_GL_THREAD_LOG` and the samplers all cost speed
 Test devices: 613 (6.1.3), 712/842/940 (older build), 614 (6.1.3 jailbroken), 713 (7.1.2 jailbroken), 850 (8.4.1, this
 build), 970 (9.3.6, this build). `home` snapshots on 613/842/940/950/970/850 start fps.ps1 at the home screen; `booted`/`good`
 are lock-screen snapshots. 936-939, 950-962 and app1-app20/res1-res20 are throwaways from this session's bisection and can go;
-app22/res22 is the current build. Prepare with `app22`.
+app28/res28 is the current build (`mkapp.ps1`). From the second session: 980 (9.3.6), 981 (8.4.1), 984 (8.4.1 jailbroken) and
+985 (9.3.6 jailbroken), the last three with `home` snapshots; 982 (a clone whose `base` is a junction to 980's) and 983 can go.
 
 What cost time, so that it doesn't again:
 

@@ -123,10 +123,10 @@ network.
 ### The iPhone 4S (experimental)
 
 The iPhone 4S is the first device here with Apple's A5 chip, and it's marked **Experimental**. iOS 5.0,
-5.1.1, 6.1.3, 7.0, 7.1.2 and 8.4.1 have been checked to start, and save states work. Internet works on all of
-them but 7.0, where it's untried. iOS 9.3.6 starts but still opens Setup and has no guest tools (so no clean
-shutdown), and the other versions are listed but untried. Jailbreaking is offered up to iOS 7 and checked on
-6.1.3. The details are in [notes/iphone-4s](notes/iphone-4s/README.md).
+5.1.1, 6.1.3, 7.0, 7.1.2, 8.4.1 and 9.3.6 have been checked to start, and save states work. Internet works on
+all of them but 7.0, where it's untried. The other versions are listed but untried. Jailbreaking is checked on
+6.1.3, 7.1.2, 8.4.1 and 9.3.6, without Substrate (so no tweaks) from iOS 7 on. iOS 9.3.6 is slow, and its first
+starts take several minutes each. The details are in [notes/iphone-4s](notes/iphone-4s/README.md).
 
 ## Building and running
 

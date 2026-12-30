@@ -102,6 +102,16 @@ struct Lockdown {
     explicit Lockdown(idevice_t device) {
         // Pairs on first use (the record is kept by the USB helper), then starts a TLS session.
         lockdownd_error_t error = lockdownd_client_new_with_handshake(device, &client, kLabel);
+        if (error == LOCKDOWN_E_INVALID_HOST_ID) {
+            // iOS doesn't know our record: it was erased, or a save state from before the pairing was loaded. The
+            // library pairs again by itself only before iOS 7, so drop the record to pair as on first use.
+            char *udid = nullptr;
+            if (idevice_get_udid(device, &udid) == IDEVICE_E_SUCCESS) {
+                usbmuxd_delete_pair_record(udid);
+                plist_mem_free(udid);   // the library's own C runtime, not ours
+                error = lockdownd_client_new_with_handshake(device, &client, kLabel);
+            }
+        }
         if (error == LOCKDOWN_E_PASSWORD_PROTECTED)
             throw std::runtime_error("Unlock the device first: iOS won't pair with a computer while locked.");
         if (error == LOCKDOWN_E_PAIRING_DIALOG_RESPONSE_PENDING)   // iOS 7 and later

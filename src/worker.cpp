@@ -120,8 +120,7 @@ std::string InputError(int status, const std::string &body) {
 // The guest script that installs <job>.deb, saved as <job>.sh and run as a launchd job called <job>.
 // It logs to <job>.log and writes dpkg's status to <job>.status when it's done. A package whose
 // dependencies are missing stays half-installed, so that's undone. A new app needs uicache (as
-// mobile, whose caches SpringBoard reads), a new tweak a new SpringBoard. launchd would run the
-// script again and again, so it removes its own job last.
+// mobile, whose caches SpringBoard reads), a new tweak a new SpringBoard. It removes its own job last.
 constexpr char kInstallDeb[] = R"(f=${0%.sh}
 exec </dev/null >$f.log 2>&1
 package=$(dpkg-deb -f $f.deb Package 2>/dev/null)
@@ -137,6 +136,16 @@ else
 fi
 echo $status > $f.status
 launchctl remove ${f##*/}
+)";
+
+// The launchd job that runs the script, saved as <job>.plist (NAME is replaced by <job>). `launchctl submit`
+// would need no file, but iOS 8 and later refuse it.
+constexpr char kInstallJob[] = R"(<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>Label</key><string>NAME</string>
+<key>ProgramArguments</key><array><string>/bin/sh</string><string>/private/var/tmp/NAME.sh</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
 )";
 
 // What a failed dpkg log means. dpkg says " foo depends on bar (>= 2.0); however:" for each missing
@@ -906,9 +915,13 @@ void Worker::InstallPackage(const fs::path &deb, const std::function<void(const 
         progress("Copying to the device: " + FormatBytes(sent) + " of " + FormatBytes(total));
     });
     progress("Installing the package");
-    if (Agent("put", job + ".sh 755", kInstallDeb).status != 0 ||
-        Shell("launchctl submit -l " + name + " -- /bin/sh " + job + ".sh").status != 0)
+    std::string plist = kInstallJob;
+    for (size_t at; (at = plist.find("NAME")) != std::string::npos;)
+        plist.replace(at, 4, name);
+    if (Agent("put", job + ".sh 755", kInstallDeb).status != 0 || Agent("put", job + ".plist 644", plist).status != 0)
         throw std::runtime_error("The guest tools aren't answering");
+    if (AgentReply load = Shell("launchctl load " + job + ".plist 2>&1"); load.status != 0)
+        throw std::runtime_error("iOS didn't start the install (status " + std::to_string(load.status) + "): " + load.body);
 
     const auto deadline = std::chrono::steady_clock::now() + 10min;
     for (;;) {
