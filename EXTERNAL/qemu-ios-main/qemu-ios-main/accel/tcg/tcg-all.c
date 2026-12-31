@@ -128,7 +128,10 @@ static int tcg_init_machine(AccelState *as, MachineState *ms)
                  strcmp(indirect_l2, "0");
     bool l2_prof = indirect_prof && strcmp(indirect_prof, "off") &&
                    strcmp(indirect_prof, "0");
-    /* The generated site cache and this side table share single-vCPU rules. */
+    if (ms->smp.max_cpus > TCG_SITE_CPUS) {
+        tcg_indirect_cache = false;         /* a TB has no slot for the others */
+    }
+    /* This side table is for one vCPU. */
     bool single_vcpu = ms->smp.cpus == 1 && ms->smp.max_cpus == 1;
     tcg_indirect_l2_init(l2_on && single_vcpu, l2_prof && single_vcpu);
 
@@ -353,7 +356,7 @@ static void tcg_accel_class_init(ObjectClass *oc, const void *data)
                                    tcg_set_indirect_cache);
     object_class_property_set_description(oc, "indirect-cache",
         "Cache each indirect branch's last target in its TB, per address "
-        "space (single vCPU; same guest condition as cross-page-chain)");
+        "space (up to two vCPUs; same guest condition as cross-page-chain)");
 }
 
 static const TypeInfo tcg_accel_type = {

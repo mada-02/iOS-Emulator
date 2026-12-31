@@ -54,6 +54,7 @@
 #include "system/system.h"
 #include "target/arm/cpu.h"
 #include "target/arm/cpregs.h"
+#include "exec/cputlb.h"
 #include "target/arm/arm-powerctl.h"
 #include "hw/arm/guest-services/general.h"
 #include "hw/arm/guest-services/gles.h"
@@ -347,6 +348,7 @@ struct S5L8940MachineState {
     const S5L8940Board *board;
     ARMCPU *cpu;                         /* cpu0, the boot core */
     ARMCPU *cpus[S5L8940_MAX_CPUS];
+    bool left_smp[S5L8940_MAX_CPUS];    /* ACTLR.SMP is clear (s5l8940_tlbiall_write); not saved: clear flushes once too often */
     MemoryRegion dram;
     MemoryRegion dram_lo;                /* DRAM's first page at PA 0 (the kernel's reset-vector page) */
     MemoryRegion usb_sram;
@@ -941,7 +943,48 @@ out:
     }
 }
 
+/*
+ * An idle core leaves the coherent cluster: iOS clears ACTLR.SMP before its WFI and, as other cores' TLB broadcasts
+ * don't reach it there, flushes its whole TLB on waking. That is ~250 times a second on each core, and here every one
+ * cost the translations and the jump cache of all that ran before. An emulated core gets the broadcasts whatever the
+ * bit says, so a flush with it clear has nothing to drop. With the MMU off (a core that starts) it is done all the same.
+ */
+#define ACTLR_SMP (1u << 6)
+
+static bool *s5l8940_left_smp(CPUARMState *env)
+{
+    return &S5L8940_MACHINE(qdev_get_machine())->left_smp[env_cpu(env)->cpu_index];
+}
+
+static uint64_t s5l8940_actlr_read(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    return *s5l8940_left_smp(env) ? 0 : ACTLR_SMP;
+}
+
+static void s5l8940_actlr_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+{
+    *s5l8940_left_smp(env) = !(value & ACTLR_SMP);
+}
+
+static void s5l8940_actlr_reset(CPUARMState *env, const ARMCPRegInfo *ri)
+{
+    *s5l8940_left_smp(env) = false;
+}
+
+static void s5l8940_tlbiall_write(CPUARMState *env, const ARMCPRegInfo *ri, uint64_t value)
+{
+    if (!*s5l8940_left_smp(env) || !(arm_sctlr(env, 1) & SCTLR_M)) {
+        tlb_flush(env_cpu(env));
+    }
+}
+
 static const ARMCPRegInfo s5l8940_cp_reginfo[] = {
+    { .name = "ACTLR_A5", .cp = 15, .opc1 = 0, .crn = 1, .crm = 0, .opc2 = 1,
+      .access = PL1_RW, .state = ARM_CP_STATE_AA32, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
+      .readfn = s5l8940_actlr_read, .writefn = s5l8940_actlr_write, .resetfn = s5l8940_actlr_reset },
+    { .name = "TLBIALL_A5", .cp = 15, .opc1 = 0, .crn = 8, .crm = 7, .opc2 = 0,
+      .access = PL1_W, .state = ARM_CP_STATE_AA32, .type = ARM_CP_NO_RAW | ARM_CP_OVERRIDE,
+      .writefn = s5l8940_tlbiall_write },
     { .name = "QEMU_CALL", .cp = 15, .opc1 = 3, .crn = 15, .crm = 15,
       .opc2 = 0, .access = PL0_RW, .state = ARM_CP_STATE_AA32,
       /* Not ARM_CP_IO: the handler takes the BQL for the calls that need it. */

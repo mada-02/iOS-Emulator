@@ -565,7 +565,7 @@ const void *lookup_tb_ptr_cached(CPUState *cpu, TCGIndirectSlot *site,
      * The key names the context it was computed in (cpu->neg.ibtc_ctx at
      * the jump); store it only if that is still current, and never with
      * breakpoints, which the cached path would skip. Only this vCPU reads
-     * the slot (single-vCPU guests only), so plain stores do.
+     * the slot (TCGSite), so plain stores do.
      */
     if ((uint32_t)(key >> 32) == qatomic_read(&cpu->neg.ibtc_ctx) &&
         (uint32_t)(key >> 32) != 0 &&
@@ -651,6 +651,7 @@ const void *HELPER(lookup_tb_ptr_cached)(CPUArchState *env, void *slot,
 }
 
 TCGRasSlot tcg_ras_dummy;
+uint32_t tcg_next_ibtc_id;
 
 void tcg_ras_reset(CPUState *cpu)
 {

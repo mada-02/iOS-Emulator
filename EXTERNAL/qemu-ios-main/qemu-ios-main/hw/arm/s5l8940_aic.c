@@ -66,6 +66,7 @@
  */
 #include "qemu/osdep.h"
 #include "qemu/log.h"
+#include "qemu/main-loop.h"
 #include "qemu/module.h"
 #include "qemu/timer.h"
 #include "hw/core/irq.h"
@@ -88,6 +89,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8940AICState, S5L8940_AIC)
 #define AIC_GLB_CFG         0x0010
 #define AIC_TIME_LO         0x0020
 #define AIC_TIME_HI         0x0028
+#define AIC_TIME_PAGE       0x1000
 #define AIC_WHOAMI          0x2000
 #define AIC_IACK            0x2004
 #define AIC_IPI_SET         0x2008
@@ -145,7 +147,7 @@ typedef struct S5L8940AICCpu {
 struct S5L8940AICState {
     SysBusDevice parent_obj;
     MemoryRegion iomem;
-    MemoryRegion time_mr;       /* TIME_LO/HI, read with no BQL (see aic_time_read) */
+    MemoryRegion time_mr;       /* the first page: TIME_LO/HI, read with no BQL (see aic_time_read) */
 
     uint32_t num_cpus;
     uint32_t num_irqs;
@@ -505,19 +507,29 @@ static void s5l8940_aic_write(void *opaque, hwaddr off, uint64_t val64, unsigned
  * takes the BQL. Sampled over the gdbstub during a two-core boot, both vCPUs spent about a sixth of
  * their time on that loop, contending for the lock. The counter is the virtual clock's, which any
  * thread may read.
+ *
+ * The region is the whole first page: QEMU dispatches an access by page, and one that only covers a
+ * part goes through a "subpage", which takes the BQL whatever the region asks for. The page's other
+ * registers take it here.
  */
 static uint64_t aic_time_read(void *opaque, hwaddr off, unsigned size)
 {
     S5L8940AICState *s = opaque;
-    uint64_t t = aic_ticks(s);
 
-    return off == AIC_TIME_HI - AIC_TIME_LO ? t >> 32 : (off == 0 ? (uint32_t)t : 0);
+    if (off == AIC_TIME_LO) {
+        return (uint32_t)aic_ticks(s);
+    }
+    if (off == AIC_TIME_HI) {
+        return aic_ticks(s) >> 32;
+    }
+    BQL_LOCK_GUARD();
+    return s5l8940_aic_read(opaque, off, size);
 }
 
 static void aic_time_write(void *opaque, hwaddr off, uint64_t val, unsigned size)
 {
-    qemu_log_mask(LOG_GUEST_ERROR, "s5l8940_aic: write to the timebase +0x%02x\n",
-                  (unsigned)(AIC_TIME_LO + off));
+    BQL_LOCK_GUARD();
+    s5l8940_aic_write(opaque, off, val, size);
 }
 
 static const MemoryRegionOps s5l8940_aic_time_ops = {
@@ -595,9 +607,9 @@ static void s5l8940_aic_init(Object *obj)
     memory_region_init_io(&s->iomem, obj, &s5l8940_aic_ops, s, TYPE_S5L8940_AIC,
                           S5L8940_AIC_SIZE);
     memory_region_init_io(&s->time_mr, obj, &s5l8940_aic_time_ops, s, TYPE_S5L8940_AIC ".time",
-                          AIC_TIME_HI + 4 - AIC_TIME_LO);
+                          AIC_TIME_PAGE);
     memory_region_enable_lockless_io(&s->time_mr);
-    memory_region_add_subregion_overlap(&s->iomem, AIC_TIME_LO, &s->time_mr, 1);
+    memory_region_add_subregion_overlap(&s->iomem, 0, &s->time_mr, 1);
     sysbus_init_mmio(sbd, &s->iomem);
     for (unsigned c = 0; c < AIC_MAX_CPUS; c++) {
         sysbus_init_irq(sbd, &s->cpu[c].irq);

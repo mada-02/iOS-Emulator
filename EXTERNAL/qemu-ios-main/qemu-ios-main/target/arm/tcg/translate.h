@@ -851,7 +851,8 @@ static inline TCGv_ptr gen_lookup_cp_reg(uint32_t key)
 
 /*
  * The register's info as a constant, where TBs may hold host pointers (as the
- * indirect-branch caches do): it lives as long as the CPU. Otherwise NULL, and
+ * indirect-branch caches do): it lives as long as the CPU, and says the same for
+ * every CPU of a cluster, which share TBs. Otherwise NULL, and
  * the caller looks it up at run time by key, a hash lookup per access.
  * LT_CP_RI_CONST=off always looks it up.
  */

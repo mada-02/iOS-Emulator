@@ -66,7 +66,7 @@ A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes be
    and went on. Catch it with a breakpoint on `panic` (0x80020ec0), `bp.py`. (Perhaps gone: `../other-a5/README.md`, "a frame could be written over memory".)
 2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
    doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2` (homesnap.ps1 -Trust, jb.py and fps.ps1 do this).
-3. **Finish 9.3.6's framerate** (put off, see the top). 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
+3. **Finish 9.3.6's framerate** (put off, see the top; much of it was the engine's, see "Speed" in `../other-a5/README.md`, and the 4S wasn't measured again since). 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
    find the second compositor path. Suspects still open: iOS 9's blur, `it_typein` polling every process every 25 ms, the
    guest GL call lock (`gles_call_lock`), indexing after the first boot.
 4. **9.3.6's `mediaserverd` crashes** (`launchctl list` shows `-6`), jailbroken or not, and launchd starts it again. It isn't

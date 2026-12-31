@@ -2592,6 +2592,25 @@ void tcg_gen_lookup_and_goto_ptr(void)
 #define RAS_OFS(field) (offsetof(CPUState, neg.field) - sizeof(CPUState))
 #define RAS_MASK (ARRAY_SIZE(((CPUNegativeOffsetState *)0)->ras) - 1)
 
+/* This TB's TCGSite, field @ofs: with TBs shared between vCPUs, the running one's own. */
+static TCGv_ptr gen_site(size_t ofs)
+{
+    TranslationBlock *tb = tcg_ctx->gen_tb;
+    TCGv_ptr p, first = tcg_constant_ptr((char *)&tb->site[0] + ofs);
+    TCGv_i32 mine;
+
+    if (!(tb->cflags & CF_PARALLEL)) {
+        return first;
+    }
+    p = tcg_temp_new_ptr();
+    mine = tcg_temp_ebb_new_i32();
+    tcg_gen_ld_i32(mine, tcg_env, RAS_OFS(site_ofs));
+    tcg_gen_ext_i32_ptr(p, mine);
+    tcg_temp_free_i32(mine);
+    tcg_gen_add_ptr(p, p, first);
+    return p;
+}
+
 /* The address of the return stack entry @top & RAS_MASK. */
 static TCGv_ptr gen_ras_entry(TCGv_i32 top)
 {
@@ -2622,7 +2641,7 @@ void tcg_gen_ras_push(void)
     top = tcg_temp_ebb_new_i32();
     tcg_gen_ld_i32(top, tcg_env, RAS_OFS(ras_top));
     p = gen_ras_entry(top);
-    tcg_gen_st_ptr(tcg_constant_ptr(&tb->ras), p, RAS_OFS(ras[0]));
+    tcg_gen_st_ptr(gen_site(offsetof(TCGSite, ras)), p, RAS_OFS(ras[0]));
     tcg_temp_free_ptr(p);
     tcg_gen_addi_i32(top, top, 1);
     tcg_gen_st_i32(top, tcg_env, RAS_OFS(ras_top));
@@ -2650,7 +2669,7 @@ void tcg_gen_lookup_and_goto_ptr_ras(TCGv_i32 site_key, uint64_t sig)
     }
 
     plugin_gen_disable_mem_helpers();
-    site = tcg_constant_ptr(&tb->ibtc);
+    site = gen_site(offsetof(TCGSite, ibtc));
     key = tcg_temp_new_i64();
     cached = tcg_temp_ebb_new_i64();
     tcg_gen_extu_i32_i64(key, site_key);
@@ -2682,8 +2701,8 @@ void tcg_gen_lookup_and_goto_ptr_ras(TCGv_i32 site_key, uint64_t sig)
     tcg_temp_free_ptr(ptr);
     gen_set_label(next);
 
-    for (int i = 0; i < ARRAY_SIZE(tb->ibtc.e); i++) {
-        TCGLabel *n = i + 1 < ARRAY_SIZE(tb->ibtc.e) ? gen_new_label() : miss;
+    for (int i = 0; i < ARRAY_SIZE(tb->site[0].ibtc.e); i++) {
+        TCGLabel *n = i + 1 < ARRAY_SIZE(tb->site[0].ibtc.e) ? gen_new_label() : miss;
 
         cached = tcg_temp_ebb_new_i64();
         tcg_gen_ld_i64(cached, site, offsetof(TCGIndirectSlot, e[i].key));
@@ -2721,7 +2740,7 @@ void tcg_gen_lookup_and_goto_ptr_cached(TCGv_i32 site_key)
 
     plugin_gen_disable_mem_helpers();
     /* The slot is in this TB, next to its code; tb_gen_code zeroes it. */
-    slot = tcg_constant_ptr(&tb->ibtc);
+    slot = gen_site(offsetof(TCGSite, ibtc));
     key = tcg_temp_new_i64();
     cached = tcg_temp_ebb_new_i64();
     tcg_gen_extu_i32_i64(key, site_key);
@@ -2731,8 +2750,8 @@ void tcg_gen_lookup_and_goto_ptr_cached(TCGv_i32 site_key)
     tcg_temp_free_i64(cached);
 
     miss = gen_new_label();
-    for (int i = 0; i < ARRAY_SIZE(tb->ibtc.e); i++) {
-        TCGLabel *next = i + 1 < ARRAY_SIZE(tb->ibtc.e) ? gen_new_label() : miss;
+    for (int i = 0; i < ARRAY_SIZE(tb->site[0].ibtc.e); i++) {
+        TCGLabel *next = i + 1 < ARRAY_SIZE(tb->site[0].ibtc.e) ? gen_new_label() : miss;
 
         cached = tcg_temp_ebb_new_i64();
         tcg_gen_ld_i64(cached, slot, offsetof(TCGIndirectSlot, e[i].key));

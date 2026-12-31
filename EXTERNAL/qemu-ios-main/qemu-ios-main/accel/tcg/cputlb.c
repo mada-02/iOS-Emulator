@@ -175,6 +175,40 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
     }
 }
 
+/* A new, unfilled table of @new_size entries: the caller flushes it. */
+static void tlb_mmu_set_size_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast, size_t new_size, int64_t now)
+{
+    g_free(fast->table);
+    g_free(desc->fulltlb);
+
+    tlb_window_reset(desc, now, 0);
+    /* desc->n_used_entries is cleared by the caller */
+    fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
+    fast->table = g_try_new(CPUTLBEntry, new_size);
+    desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
+
+    /*
+     * If the allocations fail, try smaller sizes. We just freed some
+     * memory, so going back to half of new_size has a good chance of working.
+     * Increased memory pressure elsewhere in the system might cause the
+     * allocations to fail though, so we progressively reduce the allocation
+     * size, aborting if we cannot even allocate the smallest TLB we support.
+     */
+    while (fast->table == NULL || desc->fulltlb == NULL) {
+        if (new_size == (1 << CPU_TLB_DYN_MIN_BITS)) {
+            error_report("%s: %s", __func__, strerror(errno));
+            abort();
+        }
+        new_size = MAX(new_size >> 1, 1 << CPU_TLB_DYN_MIN_BITS);
+        fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
+
+        g_free(fast->table);
+        g_free(desc->fulltlb);
+        fast->table = g_try_new(CPUTLBEntry, new_size);
+        desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
+    }
+}
+
 /**
  * tlb_mmu_resize_locked() - perform TLB resize bookkeeping; resize if necessary
  * @desc: The CPUTLBDesc portion of the TLB
@@ -258,36 +292,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
         }
         return;
     }
-
-    g_free(fast->table);
-    g_free(desc->fulltlb);
-
-    tlb_window_reset(desc, now, 0);
-    /* desc->n_used_entries is cleared by the caller */
-    fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
-    fast->table = g_try_new(CPUTLBEntry, new_size);
-    desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
-
-    /*
-     * If the allocations fail, try smaller sizes. We just freed some
-     * memory, so going back to half of new_size has a good chance of working.
-     * Increased memory pressure elsewhere in the system might cause the
-     * allocations to fail though, so we progressively reduce the allocation
-     * size, aborting if we cannot even allocate the smallest TLB we support.
-     */
-    while (fast->table == NULL || desc->fulltlb == NULL) {
-        if (new_size == (1 << CPU_TLB_DYN_MIN_BITS)) {
-            error_report("%s: %s", __func__, strerror(errno));
-            abort();
-        }
-        new_size = MAX(new_size >> 1, 1 << CPU_TLB_DYN_MIN_BITS);
-        fast->mask = (new_size - 1) << CPU_TLB_ENTRY_BITS;
-
-        g_free(fast->table);
-        g_free(desc->fulltlb);
-        fast->table = g_try_new(CPUTLBEntry, new_size);
-        desc->fulltlb = g_try_new(CPUTLBEntryFull, new_size);
-    }
+    tlb_mmu_set_size_locked(desc, fast, new_size, now);
 }
 
 static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
@@ -427,6 +432,26 @@ static void tlb_bank_catch_up_locked(CPUState *cpu, int mmu_idx, TLBBank *b)
     b->nreset = 0;
 }
 
+/*
+ * A table that survives context switches is never flushed, so never resized either: grow it here, at the price of
+ * its entries. It gets four slots for every page in use, more than one that is flushed all the time (above): there
+ * is no flush to keep cheap, and two hot pages that share a slot would go on evicting each other for good.
+ */
+#define TLB_KEPT_MAX_BITS 12
+
+static void tlb_resize_kept_locked(CPUState *cpu, int mmu_idx)
+{
+    CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+    CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
+    size_t size = tlb_n_entries(fast);
+
+    if (desc->n_used_entries * 4 > size && size < 1 << TLB_KEPT_MAX_BITS) {
+        tlb_mmu_set_size_locked(desc, fast, size * 2, tlb_clock_ns());
+        tlb_mmu_flush_locked(desc, fast);
+        cpu->neg.tlb.c.dirty &= ~(1 << mmu_idx);
+    }
+}
+
 void tlb_bank_switch(CPUState *cpu, int mmu_idx, uint64_t old_key, uint64_t new_key)
 {
     struct TLBBankSet *set;
@@ -476,20 +501,11 @@ void tlb_bank_switch(CPUState *cpu, int mmu_idx, uint64_t old_key, uint64_t new_
     out->used = live ? ++set->clock : 0;
     out->nreset = 0;
     if (in) {
-        CPUTLBDescFast *fast = cpu_tlb_fast(cpu, mmu_idx);
-        size_t size;
-
         tlb_bank_swap(cpu, mmu_idx, in);
         tlb_bank_catch_up_locked(cpu, mmu_idx, in);
         in->used = 0;
         cpu->neg.tlb.c.dirty |= 1 << mmu_idx;
-        /* A table that is never flushed is never resized either: grow (or shrink) it here, at the price of its entries. */
-        size = tlb_n_entries(fast);
-        tlb_mmu_resize_locked(&cpu->neg.tlb.d[mmu_idx], fast, tlb_clock_ns());
-        if (tlb_n_entries(fast) != size) {
-            tlb_mmu_flush_locked(&cpu->neg.tlb.d[mmu_idx], fast);
-            cpu->neg.tlb.c.dirty &= ~(1 << mmu_idx);
-        }
+        tlb_resize_kept_locked(cpu, mmu_idx);
     } else {
         tlb_flush_one_mmuidx_locked(cpu, mmu_idx, tlb_clock_ns());
         cpu->neg.tlb.c.dirty &= ~(1 << mmu_idx);
@@ -879,6 +895,10 @@ void tlb_flush_switch_context_keep(CPUState *cpu, uint64_t key, int keep_idx,
     qemu_spin_lock(&cpu->neg.tlb.c.lock);
     for (unsigned i = 0; i < n; i++) {
         tlb_flush_page_locked(cpu, keep_idx, pages[i]);
+    }
+    /* A process that keeps the CPU may see no other flush for long: so every index that stays gets its chance here. */
+    for (MMUIdxMap stay = (defer | 1 << keep_idx) & cpu->neg.tlb.c.dirty; stay; stay &= stay - 1) {
+        tlb_resize_kept_locked(cpu, ctz32(stay));
     }
     qemu_spin_unlock(&cpu->neg.tlb.c.lock);
 }

@@ -89,11 +89,11 @@ struct CPUJumpCacheBank {
  */
 static inline void tb_jmp_cache_new_ibtc_id(CPUState *cpu, CPUJumpCache *jc)
 {
-    static uint32_t next;
+    extern uint32_t tcg_next_ibtc_id;   /* one for every vCPU and source file, or two contexts could share an id */
     uint32_t id;
 
     do {
-        id = qatomic_fetch_inc(&next) + 1;
+        id = qatomic_fetch_inc(&tcg_next_ibtc_id) + 1;
     } while (id == 0);
     jc->ibtc_id = id;
     jc->ibtc_inval = qatomic_read(&jc->bank->ibtc_inval);

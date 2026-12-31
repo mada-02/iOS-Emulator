@@ -14,6 +14,40 @@ Jailbroken it has all the 4S has on 6.1.3: Cydia, Substrate loaded in SpringBoar
 **After `build.sh install`, rebuild the app too.** An exe older than the catalog used to close when a board it didn't know was picked; `Catalog()` now
 leaves such boards out (`KnownBoard`), checked with a made-up board in the catalog.
 
+## Speed (2026-12-31, seventh session): the A5s' two cores
+
+9.3.5 on the iPad mini felt slow. The engine was the A4's, tuned for one core, and four things didn't hold for two. Medians from snapshots of the same device (`bench.py`), the released engine (0.0.5) against this one:
+
+| iPad mini, 9.3.5 | 0.0.5 | now |
+| --- | --- | --- |
+| scrolling Settings | 26 fps | 47 fps |
+| turning home screen pages | 37 fps | 42 fps (17 ms a frame: the drags' turnarounds are the rest) |
+| the same, in the first minutes after a boot | 34 fps | 44 fps |
+| a bash loop (CPU only) | 2.1 s | 0.9 s |
+| from the start to the lock screen, two side by side | 93 s | 72 s |
+
+1. **Returns and other indirect jumps took the slow lookup** (a quarter of both cores' time): the cache of their targets (`indirect-cache`) was for one core. A block now has a slot per core (`TCGSite`, `translation-block.h`), found at `neg.site_ofs`.
+   Its context numbers came from a `static` in a header, so each source file had a counter of its own and two address spaces could share a number; there is one counter now.
+2. **The clock register took the global lock**, 180,000 times a second: a lock-free region smaller than a page goes through QEMU's subpage, which locks. It's the whole page now (`aic_time_read`). It cost nothing that a benchmark shows.
+3. **iOS flushes a core's whole TLB each time it wakes from idle** (~250 times a second on each), because an idle A5 core leaves the cluster (ACTLR.SMP) and misses TLB broadcasts. An emulated one doesn't, so `s5l8940_tlbiall_write` skips it.
+   **Alone that made things 50% slower:** tables were resized only when flushed, so those that survive stayed small and their hot pages went on evicting each other. `tlb_resize_kept_locked` gives them four slots for each page in use.
+4. **Every frame copied back from the GPU walked both cores' TLBs once per run of pages**, ~40% of the GL thread, and threw the parked user TLBs away. `gles_surface_writeback` records its own write now, and a real change clears all its pages in one walk (`physical_memory_clear_dirty_pages`).
+
+3 and 4 depend on each other: bigger TLBs without 4 halved the frame rate.
+
+**Tested on this engine:** the mini on 9.3.5 (`pad.py`, 11 more boots), the 4S on 5.0, 6.1.3 and 8.4.1, the iPad 2 on 7.1.2, the iPhone 4 on 7.1.2 (as fast as before) and the iPod touch 2G on 4.2.1, and a snapshot saved and restored. **Older save states don't load.**
+
+**Seen, and not explained:**
+- One fresh iPhone 4 (7.1.2) stopped for good in its preparation's last boot, both CPUs idle, after `AppleKeyStore: operation failed (pid: 52 sel: 7 ret: e00002bc)`: its keybag didn't load. It never came back: 10 more on this engine and 7 on 0.0.5 were fine (`preploop.py`). Whether this engine has a part in it isn't known.
+- Two boots timed with screenshots ended by themselves at about 40 s, one on each engine, with no crash record; 16 more didn't.
+- One crash while the process was closing, after a clean stop (a jump to 0). Windows has records of others from earlier builds.
+
+**Not worth chasing:** `mobileassetd` and `languageassetd` use a core for the first two minutes of every boot, but drags are as fast then as later. The still home screen redraws 10 times a second for the Clock icon's hand. "Storage Almost Full" is the small
+system volume (118 MB free once jailbroken), not the data volume.
+
+**Tools** (in `../iphone-4s/tools`): `bench.py` (A/B between builds, runs alternating: single runs differ by 30%), `hostprof.py` (where the engine's threads and the guest's kernel spend their time; its header says how), `IT_VCPU_ACCT=2` in the environment (lookups, TLB fills
+and lock waits in the worker log), `boottime.py` (boots timed by their pictures), `hangs.py` and `preploop.py` (how often a boot or a fresh device's first boot hangs, two builds side by side).
+
 ## Where it was left (2026-12-31, fifth and sixth sessions): the modem models, released
 
 **All four modem models work on stock iOS** (iPad2,2 k94ap, iPad2,3 k95ap, iPad2,6 p106ap, iPad2,7 p107ap), on 6.1.3, 7.1.2, 8.4.1 and their last 9.3.x. Each prepares, unlocks, takes touch,

@@ -71,6 +71,7 @@ void tcg_cpu_init_cflags(CPUState *cpu, bool parallel)
     cflags |= parallel ? CF_PARALLEL : 0;
     cflags |= icount_enabled() ? CF_USE_ICOUNT : 0;
     tcg_cflags_set(cpu, cflags);
+    cpu->neg.site_ofs = parallel ? cpu->cpu_index * sizeof(TCGSite) : 0;
 }
 
 void tcg_cpu_destroy(CPUState *cpu)

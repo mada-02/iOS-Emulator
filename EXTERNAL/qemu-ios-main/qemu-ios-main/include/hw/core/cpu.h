@@ -395,6 +395,7 @@ typedef struct CPUNegativeOffsetState {
      * that cache is emptied or a TB is invalidated. Never 0.
      */
     uint32_t ibtc_ctx;
+    uint32_t site_ofs;          /* this vCPU's TCGSite in every TB, from the first */
 } CPUNegativeOffsetState;
 
 struct KVMState;

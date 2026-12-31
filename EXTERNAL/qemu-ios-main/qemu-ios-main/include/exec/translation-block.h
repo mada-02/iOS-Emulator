@@ -70,6 +70,18 @@ typedef struct TCGRasSlot {
     const void *host;
 } TCGRasSlot;
 
+/*
+ * Both of the above for one vCPU. A TB keeps one per vCPU, as each runs in address spaces of its own and fills
+ * them without locks: a vCPU never sees the other's half-written entry. Code that several vCPUs share
+ * (CF_PARALLEL) finds its own at cpu->neg.site_ofs from the first.
+ */
+#define TCG_SITE_CPUS 2
+
+typedef struct TCGSite {
+    TCGIndirectSlot ibtc;
+    TCGRasSlot ras;
+} TCGSite;
+
 struct TranslationBlock {
     /*
      * Guest PC corresponding to this block.  This must be the true
@@ -177,10 +189,8 @@ struct TranslationBlock {
     uintptr_t jmp_list_next[2];
     uintptr_t jmp_dest[2];
 
-    /* Read and written by generated code and helper_lookup_tb_ptr_cached. */
-    TCGIndirectSlot ibtc;
-    /* This TB's call, if it ends in one: see TCGRasSlot. */
-    TCGRasSlot ras;
+    /* This TB's indirect exit, and its call if it ends in one. Read and written by generated code and helpers. */
+    TCGSite site[TCG_SITE_CPUS];
 };
 
 /* The alignment given to TranslationBlock during allocation. */

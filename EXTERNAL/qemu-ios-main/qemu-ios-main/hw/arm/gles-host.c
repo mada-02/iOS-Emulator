@@ -4771,41 +4771,37 @@ uint64_t gles_host_ram_gen(uint64_t addr, uint64_t len)
     return gen;
 }
 
+/* The page at `ram` has new contents: a generation of its own. */
+static void gles_page_bump(ram_addr_t ram)
+{
+    size_t page = ram >> TARGET_PAGE_BITS;
+
+    if (page >= gles_page_gen_len) {
+        size_t len = MAX(page + 1, gles_page_gen_len * 2);
+
+        QEMU_LOCK_GUARD(&gles_page_gen_lock);
+        gles_page_gen = g_renew(uint64_t, gles_page_gen, len);
+        memset(gles_page_gen + gles_page_gen_len, 0, (len - gles_page_gen_len) * sizeof(uint64_t));
+        gles_page_gen_len = len;
+    }
+    qatomic_set(&gles_page_gen[page], ++gles_gen);
+}
+
 /* Whether any of `s`'s pages was written since its texture was uploaded. */
 static bool gles_surface_changed(GLESSurface *s)
 {
-    bool changed = !s->npages;
+    bool changed = !s->npages, any = false;
 
-    for (unsigned i = 0, j; i < s->npages; i = j) {
-        /* one bitmap scan per physically contiguous run */
-        for (j = i + 1; j < s->npages && s->pages[j] == s->pages[j - 1] + TARGET_PAGE_SIZE; j++) {
-        }
-        bool any = false;
-
-        for (unsigned k = i; k < j; k++) {
-            size_t page = s->pages[k] >> TARGET_PAGE_BITS;
-
-            if (!physical_memory_get_dirty_flag(s->pages[k], DIRTY_MEMORY_VGA)) {
-                continue;
-            }
+    for (unsigned i = 0; i < s->npages; i++) {
+        if (physical_memory_get_dirty_flag(s->pages[i], DIRTY_MEMORY_VGA)) {
             any = true;
-            if (page >= gles_page_gen_len) {
-                size_t len = MAX(page + 1, gles_page_gen_len * 2);
-
-                QEMU_LOCK_GUARD(&gles_page_gen_lock);
-                gles_page_gen = g_renew(uint64_t, gles_page_gen, len);
-                memset(gles_page_gen + gles_page_gen_len, 0, (len - gles_page_gen_len) * sizeof(uint64_t));
-                gles_page_gen_len = len;
-            }
             /* Before the clear below, so an LCD refresh that misses the dirty bit sees this. */
-            qatomic_set(&gles_page_gen[page], ++gles_gen);
+            gles_page_bump(s->pages[i]);
         }
-        if (!any) {
-            continue;
-        }
-        /* one clear per run: each clear walks every TLB entry to re-arm write tracking */
-        physical_memory_test_and_clear_dirty(s->pages[i], (ram_addr_t)(j - i) * TARGET_PAGE_SIZE,
-                                             DIRTY_MEMORY_VGA, NULL);
+    }
+    if (any) {
+        /* All at once: a clear walks every TLB entry of every CPU to re-arm write tracking. */
+        physical_memory_clear_dirty_pages(s->pages, s->npages, DIRTY_MEMORY_VGA);
     }
     for (unsigned i = 0; i < s->npages && !changed; i++) {
         size_t page = s->pages[i] >> TARGET_PAGE_BITS;
@@ -5423,15 +5419,20 @@ static int gles_surface_writeback(CPUState *cpu, GLuint texture, GLESSurface *s)
                 WITH_RCU_READ_LOCK_GUARD() {
                     memcpy(qemu_map_ram_ptr(NULL, ram), src + done, n);
                 }
-                physical_memory_set_dirty_range(ram, n, DIRTY_CLIENTS_ALL);
+                physical_memory_set_dirty_range(ram, n, DIRTY_CLIENTS_ALL & ~(1 << DIRTY_MEMORY_VGA));
             }
             done += n;
         }
     }
     s->dirty = false;
     gles_writeback_note(s->width, s->height, copy_at - read_at, get_clock() - copy_at);
-    /* Our own write: its aliases see a new generation, this texture already holds it. */
-    gles_surface_changed(s);
+    /*
+     * Our own write: its aliases (and an LCD) see a new generation, this texture already holds it. Setting the pages'
+     * dirty bits and clearing them again came to the same, but cost a walk of the TLBs for every run of pages.
+     */
+    for (unsigned i = 0; i < s->npages; i++) {
+        if (!lost[i]) gles_page_bump(s->pages[i]);
+    }
     s->gen = gles_gen;
     gles_report_surface_pixels(texture, s, framebuffer, pixels, bpp, rgb555);
     return 0;

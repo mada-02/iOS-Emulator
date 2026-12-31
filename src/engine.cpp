@@ -194,12 +194,11 @@ std::vector<std::string> BuildBootArgs(const Device &device, const BootOptions &
             netdev += c == ',' ? std::string(",,") : std::string(1, c);
     }
     args.insert(args.end(), {"-netdev", netdev});
-    // Faster code translation: iOS never rewrites code pages in place, so jumps can be chained. The
-    // indirect-jump cache is for one core only; the A5 has two, each on a host thread.
+    // Faster code translation: iOS never rewrites code pages in place, so jumps can be chained, and
+    // the targets of returns and other indirect jumps remembered.
+    args.insert(args.end(), {"-accel", "tcg,cross-page-chain=on,indirect-cache=on"});
     if (family == Family::A5)
-        args.insert(args.end(), {"-smp", "2", "-accel", "tcg,cross-page-chain=on"});
-    else
-        args.insert(args.end(), {"-accel", "tcg,cross-page-chain=on,indirect-cache=on"});
+        args.insert(args.end(), {"-smp", "2"});
     if (family == Family::S5L8720)
         args.insert(args.end(), {"-m", "128M"});
     if (family == Family::S5L8900)

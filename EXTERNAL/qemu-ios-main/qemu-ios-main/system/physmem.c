@@ -1132,8 +1132,42 @@ uint64_t physical_memory_test_and_clear_dirty(ram_addr_t start,
     return num_dirty;
 }
 
-static void physical_memory_clear_dirty_range(ram_addr_t addr, ram_addr_t length)
+void physical_memory_clear_dirty_pages(const ram_addr_t *pages, unsigned n, unsigned client)
 {
+    ram_addr_t lo = 0, hi = 0;
+    RAMBlock *span = NULL;
+
+    RCU_READ_LOCK_GUARD();
+    DirtyMemoryBlocks *blocks = qatomic_rcu_read(&ram_list.dirty_memory[client]);
+
+    for (unsigned i = 0; i < n; i++) {
+        ram_addr_t at = pages[i] & TARGET_PAGE_MASK;
+        unsigned long page = at >> TARGET_PAGE_BITS;
+        RAMBlock *block;
+
+        if (!bitmap_test_and_clear_atomic(blocks->blocks[page / DIRTY_MEMORY_BLOCK_SIZE],
+                                          page % DIRTY_MEMORY_BLOCK_SIZE, 1)) {
+            continue;
+        }
+        block = qemu_get_ram_block(at);
+        memory_region_clear_dirty_bitmap(block->mr, at - block->offset, TARGET_PAGE_SIZE);
+        if (block != span) {
+            if (span) {
+                physical_memory_dirty_bits_cleared(lo, hi - lo);
+            }
+            span = block;
+            lo = at;
+            hi = at + TARGET_PAGE_SIZE;
+        }
+        lo = MIN(lo, at);
+        hi = MAX(hi, at + TARGET_PAGE_SIZE);
+    }
+    if (span) {
+        physical_memory_dirty_bits_cleared(lo, hi - lo);
+    }
+}
+
+static void physical_memory_clear_dirty_range(ram_addr_t addr, ram_addr_t length){
     physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_MIGRATION, NULL);
     physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_VGA, NULL);
     physical_memory_test_and_clear_dirty(addr, length, DIRTY_MEMORY_CODE, NULL);
