@@ -38,7 +38,7 @@ Three things found on the way were not the new boards' own, and are fixed for ev
 - 7.1.2's Wi-Fi drops one early scan after 20 s (`BCMWLAN Scan Timeout`), on the 4S too. The network stays connected.
 - Not checked: sound beyond the lock and unlock clicks (recorded on 6.1.3 on both), installing an app, long sleeps.
 
-**Next:** the modem models (section 4 below).
+**Next:** the modem models. Start at section 4 below ("The modem models"): what differs, and the steps in order.
 
 ## Where the iPad 2 was left (2026-12-30, third session)
 
@@ -167,7 +167,34 @@ Done: see "What the iPod touch 5 and iPad mini taught".
 
 ### 4. The modem models (k94ap, k95ap, p106ap, p107ap)
 
-Not started. Each should be its Wi-Fi sibling with another board ID, product ID (in its own iBoot) and a modem that doesn't answer.
+**Not started; this is the next work.** Each is its Wi-Fi sibling with another board ID, product ID and a modem that doesn't answer. What their 6.1.3 trees have and the sibling's lacks
+(`cmpdt.py`, 2026-12-31; everything else that differs is only a renumbered GPIO phandle):
+
+| Device | Sibling | Board ID | Modem | Also new |
+| --- | --- | --- | --- | --- |
+| iPad2,2 (k94ap) | iPad2,1 | 6 | `baseband,k94` on spi2 (interrupt 0xb) and uart2 | uart1 (debug), GPS BCM4750 on uart4 (interrupt 0x17) |
+| iPad2,3 (k95ap) | iPad2,1 | 2 | `baseband,n90` on spi2 (0xb) and uart2: the iPhone 4's kind | the same |
+| iPad2,6 (p106ap) | iPad2,5 | 12 | `baseband,n41` on the USB host, `usb-ehci/hsic-baseband` (0x18, 0xd) | uart4 (debug) |
+| iPad2,7 (p107ap) | iPad2,6 | 14 | the same | nothing: the two trees list the same parts |
+
+No new chip has to be modelled if the silent modem works, and no picture drawn (`ipad.svg`, `ipad-mini.svg`). k94ap's board ID is k93aap's too, but the chip differs (S5L8940).
+
+**What is known to help:** the 4S has a modem and runs with it silent. Its node stays matched (`kboot.rs`, the comment at `n94`), the HSIC radios' DEVICE_READY inputs rest low (`s5l8940.c`), and iOS says
+"Searching..." or "No Service". `kboot.rs` fills in the baseband's identity (`device-imei`, `snum`), and unmatches the node on boards without `radio`. That is the way out if a modem's driver hangs a boot:
+the device is then its Wi-Fi sibling in all but name.
+
+**Guesses, to check first:** that a silent modem on spi2 (iPad 2) is as harmless as the 4S's on USB; that CommCenter gives up instead of restarting for good; that the GPS on uart4 may stay silent. A bus with nothing on it can hang
+a driver, as the mini's spi2 did, so if a boot stops at the logo look there.
+
+**The order:**
+1. iPad2,6, the likeliest to just work (the mini's board, the 4S's kind of modem), then iPad2,7, which should need only its IDs. Then iPad2,2, then iPad2,3.
+2. For each: the IDs (the product ID as under "Where the iPad 2 was left", 2), the rows listed in "What a new board takes in the code", then the catalog entries as `coming_soon`.
+3. 6.1.3 first. When it reaches the home screen, prepare 7.1.2, 8.4.1 and the last 9.3.x (iPad2,3, 2,6 and 2,7 go to 9.3.6), two at a time.
+4. The checks under "How to know a step is done", with `pad.py`, two devices at a time; then one jailbroken preparation of 6.1.3 and of 9.3.x per board.
+5. The 4S and one iPad 2 and iPad mini again, `coming_soon` to `experimental`, `build.sh install`, the app, README.md and CLAUDE.md, commit.
+
+**The disk:** 16 firmwares are about 20 GB and a prepared device about 4.5 GB, so all of them side by side want some 90 GB, of the 108 GB free on 2026-12-31. Test devices of finished boards
+(`a5-work/data/library/records`) and their `prep/` folders can make room: ask the user before deleting them.
 
 ## What a new board takes in the code
 
