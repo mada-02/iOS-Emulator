@@ -960,7 +960,8 @@ struct S5L8930AK8973State {
     uint8_t reg;
     bool addressing;
     int32_t heading;        /* degrees, 0-359; QOM property, not guest state */
-    uint8_t orientation;    /* the DT node's mount bits */
+    uint8_t orientation;    /* the DT node's mount bits (the AK8973's) */
+    char *dt_orientation;   /* the DT node's mount matrix (the AK8975's and AK8963's; unset: the device's own axes) */
     LIS302DLState *accel;   /* pose source; wired by the machine */
 };
 
@@ -1113,6 +1114,7 @@ static void ak8973_set_heading(Object *obj, Visitor *v, const char *name,
 
 static const Property ak8973_properties[] = {
     DEFINE_PROP_UINT8("orientation", S5L8930AK8973State, orientation, 0),
+    DEFINE_PROP_STRING("dt-orientation", S5L8930AK8973State, dt_orientation),
 };
 
 static void ak8973_class_init(ObjectClass *klass, const void *data)
@@ -1146,8 +1148,12 @@ static const TypeInfo s5l8930_ak8973_info = {
  * (0x03-0x08), signed 16-bit little endian at 0.3 uT/LSB, and applies the DT
  * node's "orientation" matrix. No offset DAC: the field reaches locationd as
  * measured, which 4.x-5.x locationd assumes only of the AK8973 (it adds its
- * 16 LSB per DAC step to that chip's readings alone). The model sits at 0x0C,
- * whose DT matrix is the identity; the field is the AK8973 model's.
+ * 16 LSB per DAC step to that chip's readings alone). The iPhone 4's sits at 0x0C,
+ * whose DT matrix is the identity; on the A5 boards the part reads the field through
+ * the matrix's inverse (ios_dt_mount). The field is the AK8973 model's.
+ *
+ * The AK8963 (10B329 AppleAKM8963): CNTL's bit 4 asks for 16-bit readings, 0.15 uT/LSB instead of 0.6, and its
+ * mode 9 measures the temperature (ST1 bit 4, then TMPS (0x13): 35 C + (120 - TMPS) / 1.6).
  */
 
 #define AK75_WIA    0x00
@@ -1157,15 +1163,22 @@ static const TypeInfo s5l8930_ak8973_info = {
 #define AK75_CNTL   0x0a
 #define AK75_ASAX   0x10
 #define AK75_UT_LSB 0.3
+#define AK63_16BIT  0x10
+#define AK63_TMPS   0x13
 
-static void ak8975_measure(S5L8930AK8973State *s)
+static void ak8975_measure(S5L8930AK8973State *s, double ut_per_lsb)
 {
     double b[3];
+    int8_t m[3];
     int i;
 
     ak_field(s, b);
+    if (!s->dt_orientation || !ios_dt_mount(s->dt_orientation, false, m)) {
+        m[0] = 1, m[1] = 2, m[2] = 3;
+    }
     for (i = 0; i < 3; i++) {
-        int16_t v = lround(b[i] / AK75_UT_LSB);
+        double ut = b[abs(m[i]) - 1];
+        int16_t v = lround((m[i] < 0 ? -ut : ut) / ut_per_lsb);
 
         s->regs[AK75_HXL + 2 * i] = v;
         s->regs[AK75_HXL + 2 * i + 1] = (uint16_t)v >> 8;
@@ -1200,8 +1213,26 @@ static int ak8975_send(I2CSlave *i2c, uint8_t data)
     if (reg == AK75_CNTL) {
         s->regs[reg] = data & 0xf;
         if (s->regs[reg] == 1) {
-            ak8975_measure(s);
+            ak8975_measure(s, AK75_UT_LSB);
         }
+    }
+    return 0;
+}
+
+static int ak8963_send(I2CSlave *i2c, uint8_t data)
+{
+    S5L8930AK8973State *s = S5L8930_AK8973(i2c);
+
+    if (s->addressing || s->reg != AK75_CNTL) {
+        return ak8975_send(i2c, data);
+    }
+    s->reg++;
+    s->regs[AK75_CNTL] = data & 0x1f;
+    if ((data & 0xf) == 1) {
+        ak8975_measure(s, data & AK63_16BIT ? 0.15 : 0.6);
+    } else if ((data & 0xf) == 9) {
+        s->regs[AK63_TMPS] = 136;           /* 25 C */
+        s->regs[AK75_ST1] = AK63_16BIT;
     }
     return 0;
 }
@@ -1227,6 +1258,17 @@ static void ak8975_class_init(ObjectClass *klass, const void *data)
     k->recv = ak8975_recv;
     k->send = ak8975_send;
 }
+
+static void ak8963_class_init(ObjectClass *klass, const void *data)
+{
+    I2C_SLAVE_CLASS(klass)->send = ak8963_send;
+}
+
+static const TypeInfo s5l8930_ak8963_info = {
+    .name          = TYPE_S5L8930_AK8963,
+    .parent        = TYPE_S5L8930_AK8975,
+    .class_init    = ak8963_class_init,
+};
 
 static const TypeInfo s5l8930_ak8975_info = {
     .name          = TYPE_S5L8930_AK8975,
@@ -1535,6 +1577,7 @@ static void s5l8930_i2c_register_types(void)
     type_register_static(&s5l8930_tca6408_info);
     type_register_static(&s5l8930_ak8973_info);
     type_register_static(&s5l8930_ak8975_info);
+    type_register_static(&s5l8930_ak8963_info);
     type_register_static(&s5l8930_l3g_info);
 }
 

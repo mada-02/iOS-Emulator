@@ -180,7 +180,7 @@ struct S5L8930CDMAState {
     int64_t paced_end[CDMA_CHANNELS];       /* when the last chain's final byte played */
     uint32_t paced_desc[CDMA_CHANNELS];     /* chain head the go named */
     uint64_t paced_sent[CDMA_CHANNELS];     /* bytes already in the FIFO */
-    uint32_t paced_bps[CDMA_CHANNELS];      /* bytes/s: 4 * port frame rate */
+    uint32_t paced_bps[CDMA_CHANNELS];      /* bytes/s: a frame's bytes * the port's frame rate */
     QEMUTimer *pace_timer;
 };
 
@@ -834,7 +834,8 @@ static bool cdma_start_paced(S5L8930CDMAState *s, int ch)
     c->ctrl = (c->ctrl & ~ST_ERROR) | ST_RUNNING;
     s->paced_desc[ch] = c->desc;
     s->paced_sent[ch] = 0;
-    s->paced_bps[ch] = 4 * s5l8930_i2s_sync_rate((c->fifo - CDMA_PACED_LO) >> 12);
+    s->paced_bps[ch] = s5l8930_i2s_frame_bytes((c->fifo - CDMA_PACED_LO) >> 12) *
+                       s5l8930_i2s_sync_rate((c->fifo - CDMA_PACED_LO) >> 12);
     s->paced_start[ch] = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
     /*
      * A chain re-armed from the previous one's completion interrupt continues

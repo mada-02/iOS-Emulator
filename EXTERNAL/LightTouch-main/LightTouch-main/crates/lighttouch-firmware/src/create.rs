@@ -166,7 +166,7 @@ pub fn board_for(o: &Options) -> Result<Box<dyn Board>> {
         }
         ("n45ap", "n45") | ("m68ap", "m68") => Ok(Box::new(crate::n45_recipe::N45Board::new(o)?)),
         ("n72ap", "n72") => Ok(Box::new(crate::n72_recipe::N72Board::new(o)?)),
-        ("n94ap", "n94") | ("k93ap", "k93") | ("k93aap", "k93a") => Ok(Box::new(crate::a5_recipe::A5Board::new(o)?)),
+        ("n94ap", "n94") | ("k93ap", "k93") | ("k93aap", "k93a") | ("n78ap", "n78") | ("p105ap", "p105") => Ok(Box::new(crate::a5_recipe::A5Board::new(o)?)),
         _ => Err(crate::unsupported!("{}: no preparer for board {} recipe {recipe}", e.id, e.board)),
     }
 }

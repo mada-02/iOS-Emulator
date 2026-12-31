@@ -13,6 +13,8 @@
 #define TYPE_CS42L59                 "cs42l59"   /* + power-down status, rate in 0x0a */
 #define TYPE_CS42L61                 "cs42l61"   /* the 3GS's; its output volume, as cs42l58_output_gain reads it */
 #define TYPE_CS42L63                "cs42l63"   /* + its own power-down status */
+#define TYPE_CS35L19                 "cs35l19"   /* the speaker amplifier next to the CS42L81: another register file */
+#define TYPE_CS42L81                 "cs42l81"   /* the iPod touch 5's and iPad mini's, on SPI: a register file */
 OBJECT_DECLARE_SIMPLE_TYPE(CS42L58State, CS42L58)
 
 typedef struct CS42L58State {

@@ -159,6 +159,40 @@ const MTSensorProfile mt_profile_k93 = {
     .frame_y0 = -216, .frame_height = 19494,
 };
 
+/*
+ * iPod touch 5 (N78): the N1 driver with a C1 sensor (multi-touch,n78 merges "C1F58,1" from the system volume's
+ * N78.mtprops, 10B329: version 0x0232). The 4" panel, 640x1136 at 326 ppi: 49.9 x 88.5 mm, but iOS puts a touch where a
+ * sensor some 7.7 cm high would have it. frame_* fitted to ten taps on a Safari page that writes down clientX and clientY.
+ */
+const MTSensorProfile mt_profile_n78 = {
+    .family_id = 0x58,
+    .rows = 18, .cols = MT_SENSOR_COLUMNS,
+    .bcd_version = 0x232,
+    .surface_width = MT_SENSOR_SURFACE_WIDTH,
+    .surface_height = 8850,
+    .region_desc = { MT_SENSOR_REGION_DESC }, .region_desc_len = 1,
+    .region_param = { MT_SENSOR_REGION_PARAM }, .region_param_len = 1,
+    .frame_x0 = -78, .frame_width = 4665,
+    .frame_y0 = -182, .frame_height = 7703,
+};
+
+/*
+ * iPad mini (P105): as the iPod touch 5, "C1F14,1", version 0x0182. For iOS it's the iPad 2's sensor, size included,
+ * whatever this one reports; the frame is fitted as the iPod's.
+ */
+const MTSensorProfile mt_profile_p105 = {
+    .family_id = 0x14,
+    .rows = 40, .cols = 50,
+    .bcd_version = 0x182,
+    .surface_width = 14745, .surface_height = 19660,
+    .region_desc = { 0x01, 0x01, 0x00, 0x28, 0x01, 0x00, 0x1e, 0x00 },
+    .region_desc_len = 8,
+    .region_param = { 0x00, 0x00, 0x09, 0x00, 0x64, 0x02 },
+    .region_param_len = 6,
+    .frame_x0 = -68, .frame_width = 14815,
+    .frame_y0 = -214, .frame_height = 19799,
+};
+
 static void prepare_interface_version_response(IPodTouchMultitouchState *s) {
     memset(s->out_buffer + 1, 0, 15);
 

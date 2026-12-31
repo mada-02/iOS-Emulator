@@ -4689,8 +4689,9 @@ static unsigned gles_surface_map(CPUState *cpu, uint32_t base, unsigned n, ram_a
  * by page, one trapped call per page: ~900 calls, most of 4.2.1's app-close
  * delay. So the pages are found once per surface, carried across those
  * faults, and kept: a surface's memory does not move while it lives. Its last
- * page, which the shim's touch leaves mapped, is checked on every attach, so
- * a reused ID or re-populated purgeable memory starts over.
+ * page, which the shim's touch leaves mapped, and a few others where they are
+ * mapped, are checked on every attach, so a reused ID or re-populated purgeable
+ * memory starts over.
  */
 typedef struct {
     uint32_t offset, npages, resolved;
@@ -4698,21 +4699,34 @@ typedef struct {
 } GLESSurfacePages;
 static GHashTable *gles_surface_ids;
 
+/* Whether the calling process maps any of eight pages across `e`, the last among them, to other memory. */
+static bool gles_surface_moved(CPUState *cpu, uint32_t base, const GLESSurfacePages *e)
+{
+    ram_addr_t now;
+
+    for (unsigned k = 1; k <= 8; k++) {
+        unsigned i = (uint64_t)e->npages * k / 8;
+
+        if (i && gles_page_ram(cpu, (base & TARGET_PAGE_MASK) + (vaddr)(i - 1) * TARGET_PAGE_SIZE, &now) &&
+            now != e->pages[i - 1]) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* 0: s->pages filled; 1: not RAM, untracked; -1: a page fault is raised, the call comes back. */
 static int gles_surface_resolve(CPUState *cpu, uint32_t id, GLESSurface *s)
 {
-    unsigned n = s->npages, last = n - 1;
+    unsigned n = s->npages;
     GLESSurfacePages *e;
-    ram_addr_t now;
     uint8_t byte;
 
     if (!id) return gles_surface_map(cpu, s->base, n, s->pages, 0) == n ? 0 : 1;
     if (!gles_surface_ids) gles_surface_ids = g_hash_table_new_full(g_direct_hash, g_direct_equal, NULL, g_free);
     e = g_hash_table_lookup(gles_surface_ids, GUINT_TO_POINTER(id));
     if (e && (e->offset != (s->base & ~TARGET_PAGE_MASK) || e->npages != n ||
-              (e->resolved == n &&
-               gles_page_ram(cpu, (s->base & TARGET_PAGE_MASK) + (vaddr)last * TARGET_PAGE_SIZE, &now) &&
-               now != e->pages[last]))) {
+              (e->resolved == n && gles_surface_moved(cpu, s->base, e)))) {
         e = NULL;                               /* other memory under the same ID */
     }
     if (!e) {
@@ -4925,6 +4939,25 @@ static bool gles_surface_mapped(CPUState *cpu, const GLESSurface *s)
         }
     }
     return true;
+}
+
+/*
+ * The other direction: whether page `i` of `s` belongs to somebody else by now, so that a
+ * frame must not be written there. It was written since the texture last matched the memory,
+ * and the process doesn't map it at the surface (cpu NULL: it can't be asked). The write
+ * goes to RAM, not through an MMU that iOS has unmapped the surface from, as the SGX's does:
+ * 9.3.5's kernel panicked in pmap_enter on a page table that held pixels. The panel's surface
+ * waits for the display to show it (gles-host-scanout.c.inc), which with the display off can
+ * be long after iOS freed it.
+ */
+static bool gles_surface_page_lost(CPUState *cpu, const GLESSurface *s, unsigned i)
+{
+    size_t page = s->pages[i] >> TARGET_PAGE_BITS;
+    ram_addr_t now;
+
+    return page < gles_page_gen_len && gles_page_gen[page] > s->gen &&
+           !(cpu && gles_page_ram(cpu, (s->base & TARGET_PAGE_MASK) + (vaddr)i * TARGET_PAGE_SIZE, &now) &&
+             now == s->pages[i]);
 }
 
 /* A tracked surface's changed memory into its (bound) texture. */
@@ -5362,7 +5395,18 @@ static int gles_surface_writeback(CPUState *cpu, GLuint texture, GLESSurface *s)
      * the SGX writes a surface, through its own MMU: the binding process may map a
      * surface read-only (5.x SpringBoard's layer surfaces: every store faulted, the
      * kernel returned without making the page writable, and the frame was dropped).
+     * A page that iOS has given to somebody else since is left alone.
      */
+    g_autofree uint8_t *lost = g_malloc0(s->npages + 1);
+    unsigned nlost = 0;
+
+    if (gles_surface_changed(s)) {
+        for (unsigned i = 0; i < s->npages; i++) {
+            lost[i] = gles_surface_page_lost(cpu, s, i);
+            nlost += lost[i];
+        }
+        if (nlost) gles_refuse("surface:writeback-lost");
+    }
     for (unsigned row = 0; row < s->height; row++) {
         unsigned from = s->window ? s->height - 1 - row : row;
         const uint8_t *src = pixels + (size_t)from * s->width * bpp;
@@ -5375,10 +5419,12 @@ static int gles_surface_writeback(CPUState *cpu, GLuint texture, GLESSurface *s)
             uint64_t at = off + done;
             unsigned in = at & ~TARGET_PAGE_MASK, n = MIN(len - done, TARGET_PAGE_SIZE - in);
             ram_addr_t ram = s->pages[at >> TARGET_PAGE_BITS] + in;
-            WITH_RCU_READ_LOCK_GUARD() {
-                memcpy(qemu_map_ram_ptr(NULL, ram), src + done, n);
+            if (!lost[at >> TARGET_PAGE_BITS]) {
+                WITH_RCU_READ_LOCK_GUARD() {
+                    memcpy(qemu_map_ram_ptr(NULL, ram), src + done, n);
+                }
+                physical_memory_set_dirty_range(ram, n, DIRTY_CLIENTS_ALL);
             }
-            physical_memory_set_dirty_range(ram, n, DIRTY_CLIENTS_ALL);
             done += n;
         }
     }

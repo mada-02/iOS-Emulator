@@ -1017,6 +1017,8 @@ static void ehci_port_write(void *ptr, hwaddr addr,
     trace_usb_ehci_portsc_change(addr + s->portscbase, addr >> 2, *portsc, old);
 }
 
+static void ehci_work_bh(void *opaque);
+
 static void ehci_opreg_write(void *ptr, hwaddr addr,
                              uint64_t val, unsigned size)
 {
@@ -1024,6 +1026,7 @@ static void ehci_opreg_write(void *ptr, hwaddr addr,
     uint32_t *mmio = s->opreg + (addr >> 2);
     uint32_t old = *mmio;
     int i;
+    bool work = false;
 
     trace_usb_ehci_opreg_write(addr + s->opregbase, addr2str(addr), val);
 
@@ -1047,8 +1050,7 @@ static void ehci_opreg_write(void *ptr, hwaddr addr,
              * Process IAAD immediately, otherwise the Linux IAAD watchdog may
              * trigger and re-use a qh without us seeing the unlink.
              */
-            s->async_stepdown = 0;
-            qemu_bh_schedule(s->async_bh);
+            work = true;
             trace_usb_ehci_doorbell_ring();
         }
 
@@ -1059,7 +1061,19 @@ static void ehci_opreg_write(void *ptr, hwaddr addr,
             }
             s->usbcmd = val; /* Set usbcmd for ehci_update_halt() */
             ehci_update_halt(s);
+            work = true;
+        }
+
+        if (work) {
+            /*
+             * Now, not from the bottom half: iOS waits only briefly for ASS to follow
+             * ASE and for the doorbell, and on a busy host the main loop took longer.
+             * It then resets all of USB ("USBCMD and USBSTS did not synchronize").
+             */
+            s->usbcmd = val;
             s->async_stepdown = 0;
+            ehci_work_bh(s);
+            val = s->usbcmd;
             qemu_bh_schedule(s->async_bh);
         }
         break;

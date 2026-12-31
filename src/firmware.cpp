@@ -71,9 +71,9 @@ const std::vector<Firmware> &Catalog() {
             list.push_back(f);
         }
         // Devices in the order they came out, each one's versions oldest first.
-        static const std::vector<std::string> order = {"iPod1,1",   "iPod2,1",   "iPod3,1",   "iPod4,1", "iPhone1,1",
+        static const std::vector<std::string> order = {"iPod1,1",   "iPod2,1",   "iPod3,1",   "iPod4,1", "iPod5,1", "iPhone1,1",
                                                        "iPhone1,2", "iPhone2,1", "iPhone3,1", "iPhone4,1",
-                                                       "iPad1,1",   "iPad2,1",   "iPad2,4"};
+                                                       "iPad1,1",   "iPad2,1",   "iPad2,4",   "iPad2,5"};
         auto rank = [](const Firmware &f) {
             return std::find(order.begin(), order.end(), f.productType) - order.begin();
         };

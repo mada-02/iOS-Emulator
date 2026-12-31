@@ -63,6 +63,7 @@ struct S5L8930GPIOState {
     qemu_irq out[GPIO_MAX_PINS];
     uint32_t ports, int_groups;
     bool pin_int_enable;
+    bool straps;                      /* the K48's board straps rest low (its SecureROM reads them) */
 
     uint32_t cfg[GPIO_MAX_PINS];
     uint32_t input[GPIO_GROUPS];      /* external pin levels, bit per pin */
@@ -314,7 +315,7 @@ static void s5l8930_gpio_reset(DeviceState *dev)
     /* SecureROM samples these straps to construct POWER_ID. The board/revision
      * match the real K48's 0x01020001; all-high inputs selected an unsupported
      * board and restarted the ROM before DFU could enumerate. */
-    for (unsigned i = 0; i < ARRAY_SIZE(low_inputs); i++) {
+    for (unsigned i = 0; s->straps && i < ARRAY_SIZE(low_inputs); i++) {
         unsigned pin = S5L8930_GPIO_PIN(low_inputs[i]);
         s->input[pin / 32] &= ~(1u << (pin % 32));
     }
@@ -400,6 +401,7 @@ static const Property s5l8930_gpio_props[] = {
     DEFINE_PROP_UINT32("ports", S5L8930GPIOState, ports, 22),
     DEFINE_PROP_UINT32("int-groups", S5L8930GPIOState, int_groups, K48_GROUPS),
     DEFINE_PROP_BOOL("pin-int-enable", S5L8930GPIOState, pin_int_enable, false),
+    DEFINE_PROP_BOOL("straps", S5L8930GPIOState, straps, true),
 };
 
 static void s5l8930_gpio_class_init(ObjectClass *klass, const void *data)

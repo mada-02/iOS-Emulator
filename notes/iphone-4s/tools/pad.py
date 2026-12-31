@@ -2,7 +2,8 @@
 real boot, unlocked after SECONDS (70), which the web page needs on iOS 7 and later: a snapshot saved offline stays offline there. It opens a web page
 in Safari (Wi-Fi, with the internet on), turns the iPad on its side, and asks for lockdown's info, the files, and the services that
 matter with their PIDs and exit codes. shots/pad-<device>.png shows home, the page, and the page on its side. touch.py measures taps."""
-import json, os, re, subprocess, sys
+import ctypes, json, os, re, subprocess, sys
+ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)      # the PC doesn't fall asleep during this run: that ruins it
 tools = os.path.dirname(os.path.abspath(__file__))
 work = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(tools))), "EXTERNAL", "build", "a5-work")
 device, app, snapshot = sys.argv[1:4]

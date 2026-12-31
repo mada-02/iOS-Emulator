@@ -63,7 +63,7 @@ A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes be
 
 1. **A kernel panic on 9.3.6,** once in six first boots: `vm_page_check_pageable_safe: trying to add page from compressor
    object`, 3.5 minutes in. A kernel thread touched compressor memory with no page behind it; why isn't known. iOS restarted
-   and went on. Catch it with a breakpoint on `panic` (0x80020ec0), `bp.py`.
+   and went on. Catch it with a breakpoint on `panic` (0x80020ec0), `bp.py`. (Perhaps gone: `../other-a5/README.md`, "a frame could be written over memory".)
 2. **"Trust This Computer?"** comes up on every new 8.x and 9.x device, and USB services wait for the answer. A quick `--tap`
    doesn't press Trust: hold it, `--swipe 0.29,0.62,0.29,0.62,<t>,0.2` (homesnap.ps1 -Trust, jb.py and fps.ps1 do this).
 3. **Finish 9.3.6's framerate** (put off, see the top). 8.4.1 reaches 42 fps; 9.3.6 only ~12. Its `glFlush` own-time dominates (`LT_GL_THREAD_LOG`):
@@ -73,8 +73,7 @@ A jailbroken 9.3.6 showed its progress bar for three starts of 2 to 7 minutes be
    the page hashes, which are right now. Start from its crash report (`crash.ps1`). 8.4.1's runs.
 5. **Now and then iOS doesn't halt in the 35 s it gets** (one of about ten 9.3.6 stops, from a working lock screen with
    another device running beside it).
-6. **Jailbreak:** Substrate from 7.x on, then 5.x, then the other A5s: iPad 2, iPod touch 5, iPad mini (the last two a
-   BCM4334, USB `0a5c:bd1a`, for `bcm43xx_usb.c`): see `../other-a5/README.md`.
+6. **Jailbreak:** Substrate from 7.x on, then 5.x. The other A5s are in `../other-a5/README.md`.
 7. **Wrong checksums:** 5.0's catalog SHA-1 was wrong; fixed, but untested downloads could share the fault.
 
 Apart from the 4S, an idea the user asked about: an old iPod look for the window. It needs no Qt: ImGui can draw it (a small
@@ -216,7 +215,10 @@ tools\cxr.py cache image addr...                        shared-cache code that m
 tools\jbfit.py kernel...                               does 7.1.2's remount pattern fit a kernel, and code shaped like it
 tools\health.py 985 app28 home                          is a build all right? a screenshot and the services that matter (~40 s)
 tools\a5fw.py, cmpdt.py                                 other devices' keys, catalog entries and device trees, and what differs from the 4S's
-tools\touch.py 210 app33 home                          where taps land on an iPad, on a Safari page that writes them down
+tools\touch.py 210 app33 home                          where taps land on an iPad or iPod touch 5, on a Safari page that writes them down
+tools\go.py 300 app60 home 30 home@8 "pt:tap:40,414@9" shot@14 "sh:/bin/launchctl list@20" info@25
+                                                      one run, its actions in a line, the JSON quoted right; -t traces, -g filters, -i internet
+tools\dtedit.py KBOOT.bin 'dock:compatible=dock,9pin'  changes a prepared device's device tree, to try what iBoot does without preparing again
 ```
 
 Not for comparisons: `-Prof`, `LT_GL_THREAD_LOG` and the samplers all cost speed. A/B with `LT_SCANOUT_DEFER=off`.

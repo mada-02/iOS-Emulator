@@ -87,6 +87,20 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8930I2SState, S5L8930_I2S)
  */
 #define I2S_FRAME_MASTER 0xc0000000u
 #define TONE_AMPLITUDE  8000
+/*
+ * The S5L8942's MCA ('mca,s5l8942x', AppleAE2MCA, n78 10B329 text 0x80b0a318), which feeds the speaker's amplifiers: the
+ * same job behind other registers (property "mca"). Slots of a frame are picked by a mask, so the FIFO takes one S16
+ * sample per bit set: one on the iPod touch 5, two on the iPad mini. The driver asks its NCO for 2 * (word >> 7 & 0xf)
+ * + 2 clocks per bit, and writes 0x301 to the reset and waits for it to read 0.
+ */
+#define MCA_CONFIG      0x0c            /* clocks per bit [11:8], slots - 1 [16:12] */
+#define MCA_WIDTH       0x08            /* 32 - bits per slot */
+#define MCA_GAP         0x14            /* clocks between frames */
+#define MCA_TX          0x18            /* bit 0: run */
+#define MCA_TX_SLOTS    0x24
+#define MCA_TXFIFO      0x28
+#define MCA_RXFIFO      0x3c
+#define MCA_RESET       0x44
 
 /* ~370 ms at 44.1 kHz stereo: absorbs host scheduling jitter only; the CDMA
  * pacing keeps the producer at the consumer's rate. */
@@ -103,12 +117,13 @@ struct S5L8930I2SState {
      * (0x7900101) and stops by clearing it (0x7900000, then 0), leaving +0x08 at its frame
      * format (0x78057805); the A4's starts with TXCOM = 6. */
     bool ctrl_run;
-    uint8_t port;                   /* property: i2s<port>, selects its NCO */
+    bool mca;                       /* property: the MCA's registers */
+    uint8_t port;                   /* property: i2s<port>, selects its NCO (the MCAs are 6 and 7, by their addresses) */
     Clock *lrclk;                   /* in: the codec's frame clock, followed while the port is the slave */
     CS42L58State *codec;            /* link: the codec this port feeds, whose output volume the host hears */
     uint64_t nco_base;              /* property, S5L8920: the audio complex's NCO for MCLK */
     uint32_t nco_ref_hz;            /* property, S5L8920: that NCO's reference; 0 = the A4's PMGR NCO */
-    unsigned rate;                  /* the voice's current frame rate */
+    unsigned rate, channels;        /* the voice's current frame rate, and samples per frame */
 
     uint8_t ring[I2S_RING];
     uint32_t head, tail, level;
@@ -129,7 +144,36 @@ struct S5L8930I2SState {
 
 /* Each port's block, for the CDMA's pacing. ponytail: one machine per process;
  * a link property from the CDMA if that ever changes. */
-static S5L8930I2SState *i2s_ports[3];
+static S5L8930I2SState *i2s_ports[8];
+
+/* The offset of the port's TX FIFO, and how many samples of a frame go through it. */
+static hwaddr i2s_txfifo(S5L8930I2SState *s)
+{
+    return s->mca ? MCA_TXFIFO : I2S_TXFIFO;
+}
+
+static unsigned i2s_channels(S5L8930I2SState *s)
+{
+    return s->mca && ctpop32(s->regs[MCA_TX_SLOTS >> 2]) == 1 ? 1 : 2;
+}
+
+unsigned s5l8930_i2s_frame_bytes(unsigned port)
+{
+    S5L8930I2SState *s = port < ARRAY_SIZE(i2s_ports) ? i2s_ports[port] : NULL;
+
+    return s ? 2 * i2s_channels(s) : 4;
+}
+
+/* The MCA's MCLK over its clocks per frame. */
+static unsigned i2s_mca_rate(S5L8930I2SState *s, uint32_t mclk)
+{
+    uint32_t config = s->regs[MCA_CONFIG >> 2];
+    uint32_t bits = 32 - MIN(s->regs[MCA_WIDTH >> 2] & 0xff, 31);
+    uint32_t frame = (extract32(config, 12, 5) + 1) * bits + (s->regs[MCA_GAP >> 2] & 0x7ff);
+    uint32_t rate = mclk / ((extract32(config, 8, 4) + 1) * 2 * frame);
+
+    return rate >= 8000 && rate <= 192000 ? rate : 44100;
+}
 
 /*
  * The S5L8920's frame rate: the audio complex's NCO makes MCLK from its
@@ -163,6 +207,9 @@ static unsigned i2s_nco_mclk_rate(S5L8930I2SState *s)
 /* Whether the port drives its frame clock, from its own configuration (I2S_TXCON_EXT_CLK, I2S_FRAME_MASTER). */
 static bool i2s_frame_master(S5L8930I2SState *s)
 {
+    if (s->mca) {
+        return true;
+    }
     return s->ctrl_run ? s->regs[I2S_FRAME_BITS >> 2] & I2S_FRAME_MASTER
                        : !(s->regs[I2S_TXCON >> 2] & I2S_TXCON_EXT_CLK);
 }
@@ -184,6 +231,9 @@ unsigned s5l8930_i2s_rate(unsigned port)
     }
     bclk = address_space_ldl_le(&address_space_memory, s5l8930_nco_bclk0 + 0x10 * port,
                                 MEMTXATTRS_UNSPECIFIED, NULL);
+    if (s->mca) {
+        return i2s_mca_rate(s, bclk);
+    }
     return bclk >= 64 * 8000 && bclk <= 64 * 192000 ? bclk / 64 : 44100;
 }
 
@@ -308,6 +358,9 @@ static void i2s_out_cb(void *opaque, int free_bytes)
 
 static bool i2s_tx_running(S5L8930I2SState *s)
 {
+    if (s->mca) {
+        return s->regs[MCA_TX >> 2] & 1;
+    }
     return s->ctrl_run ? s->regs[I2S_CTRL >> 2] & 1 : I2S_CMD(s->regs[I2S_TXCOM >> 2]) == I2S_CMD_RUN;
 }
 
@@ -322,7 +375,7 @@ uint32_t s5l8930_i2s_tx_bulk(hwaddr fifo, const uint8_t *buf, uint32_t len)
     for (int i = 0; i < ARRAY_SIZE(i2s_ports); i++) {
         S5L8930I2SState *s = i2s_ports[i];
 
-        if (!s || (!(memory_region_is_mapped(&s->iomem) && s->iomem.addr + I2S_TXFIFO == fifo) &&
+        if (!s || (!(memory_region_is_mapped(&s->iomem) && s->iomem.addr + i2s_txfifo(s) == fifo) &&
                    !(memory_region_is_mapped(&s->fifo) && s->fifo.addr == fifo))) {
             continue;
         }
@@ -346,10 +399,10 @@ uint32_t s5l8930_i2s_tx_bulk(hwaddr fifo, const uint8_t *buf, uint32_t len)
 static void i2s_set_rate(S5L8930I2SState *s, unsigned rate)
 {
     struct audsettings as = {
-        .freq = rate, .nchannels = 2, .fmt = AUDIO_FORMAT_S16, .big_endian = false,
+        .freq = rate, .nchannels = i2s_channels(s), .fmt = AUDIO_FORMAT_S16, .big_endian = false,
     };
 
-    if (rate == s->rate) {
+    if (rate == s->rate && as.nchannels == s->channels) {
         return;
     }
     s->voice = audio_be_open_out(s->audio_be, s->voice, "s5l8930-i2s.out", s,
@@ -359,6 +412,7 @@ static void i2s_set_rate(S5L8930I2SState *s, unsigned rate)
         /* Reopened, the voice is inactive: a change while TX runs left it silent. */
         audio_be_set_active_out(s->audio_be, s->voice, i2s_tx_running(s));
         s->rate = rate;
+        s->channels = as.nchannels;
     }
 }
 
@@ -366,6 +420,9 @@ static uint64_t i2s_read(void *opaque, hwaddr offset, unsigned size)
 {
     S5L8930I2SState *s = opaque;
 
+    if (s->mca) {
+        return offset == MCA_RXFIFO ? i2s_rx_read(s, size) : offset == MCA_RESET || offset == MCA_TXFIFO ? 0 : s->regs[offset >> 2];
+    }
     if (offset == I2S_CTRL) {
         /* Bit 1: TX drained. The stop path (7B500 c086f5ae) writes 0x300 to
          * +0x810 and spins on it; our FIFO never holds anything. The power-down
@@ -413,14 +470,14 @@ static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
 {
     S5L8930I2SState *s = opaque;
 
-    if (offset == I2S_TXFIFO) {
+    if (offset == i2s_txfifo(s)) {
         if (s->voice && i2s_tx_running(s)) {
             i2s_push(s, value, size);
         }
         return;
     }
     s->regs[offset >> 2] = value;
-    if (offset == I2S_RXCOM && s->audio_out) {
+    if (offset == I2S_RXCOM && s->audio_out && !s->mca) {
         bool run = I2S_CMD(value) == I2S_CMD_RUN;
 
         if (run) {
@@ -431,7 +488,7 @@ static void i2s_write(void *opaque, hwaddr offset, uint64_t value,
             audio_be_set_active_in(s->audio_be, s->voice_in, run);
         }
     }
-    if (offset == (s->ctrl_run ? I2S_CTRL : I2S_TXCOM) && s->voice) {
+    if (offset == (s->mca ? MCA_TX : s->ctrl_run ? I2S_CTRL : I2S_TXCOM) && s->voice) {
         if (i2s_tx_running(s)) {
             i2s_set_rate(s, s5l8930_i2s_rate(s->port));
         }
@@ -446,7 +503,7 @@ static uint64_t i2s_fifo_read(void *opaque, hwaddr offset, unsigned size)
 
 static void i2s_fifo_write(void *opaque, hwaddr offset, uint64_t value, unsigned size)
 {
-    i2s_write(opaque, I2S_TXFIFO, value, size);
+    i2s_write(opaque, i2s_txfifo(opaque), value, size);
 }
 
 static const MemoryRegionOps i2s_fifo_ops = {
@@ -540,6 +597,7 @@ static const VMStateDescription vmstate_s5l8930_i2s = {
 static const Property s5l8930_i2s_properties[] = {
     DEFINE_PROP_BOOL("audio-out", S5L8930I2SState, audio_out, false),
     DEFINE_PROP_BOOL("ctrl-run", S5L8930I2SState, ctrl_run, false),
+    DEFINE_PROP_BOOL("mca", S5L8930I2SState, mca, false),
     DEFINE_PROP_UINT8("port", S5L8930I2SState, port, 0),
     DEFINE_PROP_UINT64("nco-base", S5L8930I2SState, nco_base, 0),
     DEFINE_PROP_UINT32("nco-ref-hz", S5L8930I2SState, nco_ref_hz, 0),

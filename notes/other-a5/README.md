@@ -1,7 +1,7 @@
 # The other A5 devices: what each one needs
 
 The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too), and so do both iPad 2 Wi-Fis (2011 and
-2012), on 6.1.3 to 9.3.5. This is what was learnt from it, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
+2012), the iPod touch 5 and the iPad mini Wi-Fi, on 6.1.3 to 9.3.5. This is what was learnt from them, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
 10B329, the same for every board), compared with the 4S's on 2026-12-29. What is a guess says so.
 
 ## The iPad 2 Wi-Fi on 6.1.3
@@ -14,7 +14,33 @@ Jailbroken it has all the 4S has on 6.1.3: Cydia, Substrate loaded in SpringBoar
 **After `build.sh install`, rebuild the app too.** An exe older than the catalog used to close when a board it didn't know was picked; `Catalog()` now
 leaves such boards out (`KnownBoard`), checked with a made-up board in the catalog.
 
-## Where it was left (2026-12-30, third session)
+## Where it was left (2026-12-30, fourth session)
+
+**The iPod touch 5 (iPod5,1) and iPad mini Wi-Fi (iPad2,5) are released** (`experimental`), with pictures of their own. On 6.1.3, 7.1.2, 8.4.1 and 9.3.5 both prepare, reach the
+home screen, take touch, open a web page over Wi-Fi, turn, answer USB (`info`, files), run their services and shut down cleanly.
+Jailbroken, both have Cydia, a writable root volume and AFC2 on all four versions, and Substrate on 6.1.3 (Cydia itself wasn't opened, and no `.deb` or app installed). The 4S (5.0 to 9.3.6), both iPad 2s,
+the iPhone 4 on 7.1.2 and the iPad 1 on 4.2.1 were run again on the same engine. It is a new one, so **older save states don't load.**
+
+Three things found on the way were not the new boards' own, and are fixed for every device:
+
+1. **USB died on 8.x and later when the PC was busy** ("Mux error", the device reconnects as ID 2). iOS turns the USB host's schedule off and waits only briefly for the status
+   to follow; the EHCI model answered from the main loop, too late. iOS called it a hardware failure (`USBCMD and USBSTS did not synchronize`) and reset all of USB, the cable's
+   side with it. The register write does the work itself now (`hcd-ehci.c`).
+2. **A frame could be written over memory that iOS had given away.** The mini on 9.3.5 panicked once in `pmap_enter`: a page table held pixels (0xff1d5..., the wallpaper's blue).
+   A rendered surface goes back to the RAM pages found at its bind, and the panel's own waits for the display to show it, which with the display off can be long after iOS freed
+   it. Pages written by somebody else since are now left alone (`gles_surface_page_lost`, `gles-host.c`; `surface:writeback-lost` in the worker log when it happens). It fits the
+   panic and closes a real hole, but the panic never came back to prove it: not in the runs before the fix, not since. The 4S's rare 9.3.6 panic may be the same.
+3. **The test runs were ruined when the PC fell asleep** in the middle. `go.py` and `pad.py` keep it awake while they run.
+
+**Open, none of them new-board work:**
+- Once in about a dozen boots 9.3.5 on the mini never opened USB: iOS waits for all of its USB functions to register, and `Valeria` (screen capture) didn't
+  (`grep "function Valeria" serial.log`). Starting it again helps. `mediaserverd`, which crashes on 9.3.x (`-6`, see the 4S's notes), is the suspect.
+- 7.1.2's Wi-Fi drops one early scan after 20 s (`BCMWLAN Scan Timeout`), on the 4S too. The network stays connected.
+- Not checked: sound beyond the lock and unlock clicks (recorded on 6.1.3 on both), installing an app, long sleeps.
+
+**Next:** the modem models (section 4 below).
+
+## Where the iPad 2 was left (2026-12-30, third session)
 
 **Both iPad 2 Wi-Fis (iPad2,1 and the 2012 iPad2,4) pass on 6.1.3, 7.1.2, 8.4.1 and 9.3.5:** home screen, touch, a web page in Safari, turning, USB (`info`, files), the
 services, a clean shutdown (`pad.py`, from real boots; the iPad2,4's web page on 6.1.3 was last loaded in the second session). The iPad 2 jailbroken
@@ -33,13 +59,35 @@ The three open problems of the second session were one missing piece of the mode
    Now and then it still stopped (`Pending queue stall`, `Tx: seq 103, credit 103` in `serial.log`): a frame waiting for iOS carried the sending credit of when it was queued, too old
    after a burst. `sdpcm_credit` (`ipod_touch_sdio.c`) goes in as iOS collects the frame. 4 of 4 runs of 7.1.2 load the page since.
 
-**Next:** the iPod touch 5 and iPad mini, which also need **pictures drawn** in the style of `resources/skins/` (the rules are in CLAUDE.md, "Device pictures"). The iPad 2 wears
-`ipad.svg`; one of its own (thinner bezel edge, same screen) can wait.
+The iPad 2 wears `ipad.svg`; one of its own (thinner bezel edge, same screen) can wait.
 
-Not checked on the iPad 2: sound, long sleeps, the window's landscape button (`--run`'s motion works), installing an app, and the compass, whose DT mount (`100 ff 10000`) the AK8975 model ignores.
+Not checked on the iPad 2: sound, long sleeps, the window's landscape button (`--run`'s motion works) and installing an app.
 
 What cost time: **press Home before a test swipe.** The display sleeps 30 s after a boot, and a swipe on a sleeping device looks like broken touch. And a slide on an unlocked
 home screen holds an icon, until they all shake and no tap opens anything.
+
+## What the iPod touch 5 and iPad mini taught
+
+Both came up with the S5L8942 of the 2012 iPad 2, so what was missing was all board parts. In the order they stopped a boot:
+
+- **Pins that rest low.** The GPIO model held the first iPad's board straps low on every board. 0x607, one of them, is the mini's i2c1 clock: a kernel panic,
+  "SCL is stuck low". Now only the A4 boards have them (`straps`).
+- **The codec, a CS42L81 on spi2** (`ipod_touch_cs42l58.c`). With nothing on the bus the first transfer never ended, `mediaserverd` hung and SpringBoard with it, at the
+  Apple logo. It checks the id (42 a8 1x), and so does the driver of the speaker's amplifier, the CS35L19 on i2c0 (35 a1 9x).
+- **The Lightning connector's TriStar** (`s5l8940_tristar.c`). The mini's dock is made by its driver, and USB, the charger, Wi-Fi's USB port and the codec all wait for
+  the dock. The iPod's device tree has the chip too, but tells iOS to ignore it: its iBoot rewrites the dock's nodes before the kernel starts, and without
+  that 8.x and 9.x panic (`fill_lightning_dock`, `kboot.rs`). The driver wants the system's id (a panic without), and an answer to each command it sends
+  the cable, or it asks again 7 times a second for good. **8.x and later ask more** (0x70 to 0x84, listed in the file's top comment): the power handshake checks that the cable's voltage goes
+  away when told to, at the TriStar on the mini and at the PMU on the iPod, and the id isn't complete until the cable has taken iOS's version (0x84).
+  `IOAccessoryDock9Pin` in `serial.log` says what it still waits for, with a state number; the kext's table of states leads to the command.
+- **Every interrupt pin of a part has to be wired, also of what isn't modelled.** The AP3DSH accelerometer's second one, left alone, rested high, which is "asserted":
+  260 interrupts a second, each with I2C reads, and iOS ran so slowly that it looked hung. It's the gyro's story of the iPad 2 again. How it was found: the
+  `s5l8940_aic_read` and `i2c_event` traces, counted by vector and by address (`go.py ... -t`). A healthy idle device has a few I2C transfers a second.
+- **The speaker is behind an MCA port,** not i2s0: one slot (mono) on the iPod, two on the mini (`mca` in `s5l8930_i2s.c`).
+- **The BCM4334** is the 4330 with another USB id and chip id, and its OTP's bounds at 0x838 and 0x83a. The module is `s=B3`, `M=HEIN V=m`: 7.x dropped the firmware for `B2`, and with it there was no Wi-Fi.
+- **Touch** is a new sensor (C1F58 and C1F14) under the 4S's driver: only its family and firmware version, from the system volume's
+  `usr/share/firmware/multitouch/<board>.mtprops`.
+- **The iPod's kernel logs on uart1** (the device tree's `boot-console` says which). It has no gas gauge: the level comes from the PMU.
 
 ## What the iPad 2 taught
 
@@ -59,8 +107,9 @@ home screen holds an icon, until they all shake and no tap opens anything.
 - Filter a boot log for `PPNVFL` as well as `NAND`: the FTL's errors don't all say NAND. `xr.py` is quick now.
 
 Test devices, iPad2,1: 210 (6.1.3), 211 (6.1.3 jailbroken), 271 (7.1.2), 272 (7.1.2 jailbroken), 284 (8.4.1), 285 (8.4.1 jailbroken), 293 (9.3.5), 294 (9.3.5 jailbroken). iPad2,4: 240, 247, 248, 249 (6.1.3, 7.1.2, 8.4.1, 9.3.5).
-241, 278 and 286 are clones of 240, 271 and 284 for side-by-side runs (their `base` is a junction to it) and can go. 620 is the 4S on 6.1.3. `app45`/`res45` is the released engine, `app40` the one with `dbg.py`'s stalls.
-A `home` snapshot only loads in the app that saved it, and none was saved with `app45` yet: `pad.py DEVICE app45 boot=70` needs none.
+241, 278 and 286 are clones of 240, 271 and 284 for side-by-side runs (their `base` is a junction to it) and can go. 620 is the 4S on 6.1.3. `app40` is the engine with `dbg.py`'s stalls.
+iPod5,1: 300 to 303 (6.1.3, 7.1.2, 8.4.1, 9.3.5), jailbroken 305, 307, 308, 309. iPad2,5: 310 to 313, jailbroken 315, 317, 318, 319. 148 is the iPad 1 on 4.2.1, for the oldest way iOS maps surfaces.
+`app68`/`res68` is the released engine. A snapshot only loads in the app that saved it; `go.py`'s `save:NAME` makes one, and `pad.py DEVICE app68 boot=92` needs none.
 
 ## The devices
 
@@ -71,12 +120,12 @@ A `home` snapshot only loads in the app that saved it, and none was saved with `
 | iPad2,2 iPad 2 GSM | k94ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | SDIO | D1946 | modem, GPS |
 | iPad2,3 iPad 2 CDMA | k95ap | S5L8940 | 1024x768 | 4.3 to 9.3.6 | SDIO | D1946 | modem, GPS |
 | **iPad2,4** iPad 2 (2012; 6.1.3 to 9.3.5) | k93aap | **S5L8942** | 1024x768 | 5.1 to 9.3.5 | SDIO | D1946 | |
-| **iPod5,1** iPod touch 5 | n78ap | S5L8942 | 640x1136 | 6.0 to 9.3.5 | USB, BCM4334 | D1881 | CS42L81 audio |
-| **iPad2,5** iPad mini Wi-Fi | p105ap | S5L8942 | 1024x768 | 6.0 to 9.3.5 | USB, BCM4334 | D1946 | CS42L81 audio |
+| **iPod5,1** iPod touch 5 (6.1.3 to 9.3.5) | n78ap | S5L8942 | 640x1136 | 6.0 to 9.3.5 | USB, BCM4334 | D1881 | CS42L81 audio |
+| **iPad2,5** iPad mini Wi-Fi (6.1.3 to 9.3.5) | p105ap | S5L8942 | 1024x768 | 6.0 to 9.3.5 | USB, BCM4334 | D1946 | CS42L81 audio |
 | iPad2,6, iPad2,7 iPad mini | p106ap, p107ap | S5L8942 | 1024x768 | 6.0.1 to 9.3.6 | USB, BCM4334 | D1946 | modem |
 
 The screens are the products' published ones (iBoot fills them in, so the device trees don't say), and the BCM4334 is from the
-kernel's own list of modules (`N41/N78/P10x Heineken - 4334B2`). The Apple TV 3 (S5L8942 and S5L8947) is an A5 too, but has no touch screen; leave it out.
+kernel's own list of modules (`N41/N78/P10x Heineken`). The Apple TV 3 (S5L8942 and S5L8947) is an A5 too, but has no touch screen; leave it out.
 
 The Apple Wiki has the keys for every public release from 5.0 on, for all eight (`a5fw.py keys`). Of the iPad 2's 4.3.x, only
 4.3 has a ramdisk key, and preparing needs the ramdisk: leave 4.3.x for last.
@@ -114,26 +163,20 @@ goes by registers, not channel numbers, so the renumbered channels needed nothin
 
 ### 3. iPod5,1 (n78ap) and iPad2,5 (p105ap)
 
-- **Wi-Fi:** a BCM4334 on the same USB port 3 as the 4S's chip: USB ID `0a5c:bd1a` and chip ID `0x4334` in `bcm43xx_usb.c`, which has
-  the 4330's built in. The kernel takes 6.10.56.217 for its firmware's version. Ready pins: iPod 0x101 and 0x100, reset on PMU GPIO 0xa; iPad 0x603 and 0x602, reset on PMU GPIO 3. The module's
-  strings pick the board in the kernel's list (`module-instance` is `beegees` on the iPod, `borg` on the iPad).
-- **Audio:** a CS42L81 on **spi2** instead of a codec on I2C, and CS35L19 speaker amplifiers at i2c0 `0x40` (and `0x41` on the iPad),
-  fed by two new `mca` blocks (0x34196000, 0x34197000). None is modelled. Expect `mediaserverd` to wait for them.
-- **Dock:** the Lightning chip `tristar` at i2c0 `0x1a`. Not modelled; USB may depend on it to say that a cable is in.
-- **Accelerometer:** an AP3DSH at `0x1d`, not the LIS331DLH. The iPad's compass is an AKM8963 at `0x0c`. Not modelled.
-- **iPod:** no console UART (`uart0` is gone), so `serial.log` may stay empty: find where its kernel logs before anything else. Also no
-  battery gauge on uart5, no i2c1, and a taller screen, which the skin and the touch profile need.
-- **iPad mini:** the PMU's interrupt is GPIO 0x13 (0x0d elsewhere), touch's 0x16 (0x15 elsewhere), and Bluetooth is on uart1.
+Done: see "What the iPod touch 5 and iPad mini taught".
+
+### 4. The modem models (k94ap, k95ap, p106ap, p107ap)
+
+Not started. Each should be its Wi-Fi sibling with another board ID, product ID (in its own iBoot) and a modem that doesn't answer.
 
 ## What a new board takes in the code
 
-- **Engine:** a row in `s5l8940.c` (`S5L8940Board`: ID, product ID, I2C parts, mounts, pins, the gyro's too, touch profile, Wi-Fi chip) with its machine type, and one in `ios_devices`
-  (`qemu-ios-ui.c`). An S5L8942 board needs its pins to come from the board too (`iPad-2-2012` is the example). The PMU's interrupt pin
-  (`0x0d`) and Wi-Fi's ready pins are still fixed in the code: the iPad mini and iPod touch have others.
+- **Engine:** a row in `s5l8940.c` (`S5L8940Board`: ID, product ID, I2C parts, mounts, every part's pins, touch profile, Wi-Fi chip) with its machine type, and one in `ios_devices`
+  (`qemu-ios-ui.c`).
 - **firmwarekit:** `kboot::Board` (screen, `board_id`, model, `chip_id`) and `for_board`, which still **falls back to the iPad 1** for a name it doesn't
   know; `is_a5` (`s5l8940x`, `s5l8942x`); `boot.rs` (`Board`); `create::board_for`; and `A5Board` (the seed's prefix, the logical page).
   Board IDs: k93 4, k94 6, k95 2, k93a 6, p105 10, p106 12, p107 14, n78 0.
-- **App:** `kBoardFamilies` (`engine.cpp`), the names (`library.cpp`), the grid's order (`firmware.cpp`), the skins (`skin.cpp`).
+- **App:** `kBoardFamilies` (`engine.cpp`), the names (`library.cpp`), the grid's order (`firmware.cpp`), the skins (`skin.cpp`, drawn from the device's published size).
 - **Catalog:** `a5fw.py entry PRODUCT BUILD...` prints the entries, `status: untested` until each has started once.
 - A new engine means a new `EngineVersion()`: existing save states stop loading, so gather engine changes into few releases.
 
@@ -156,4 +199,5 @@ pad.py 210 app37 home|boot=70           an iPad's checks in a minute: services, 
 web.py 271 app38 58                     a page in Safari from a real boot, the Wi-Fi chip traced
 safturn.py 271 app38 SLIDE SAFARI 60    turns Safari and counts what the accelerometer is asked
 dbg.py on|off, race.ps1                 stalls and a recorder around the AES DMA race, and boots in a loop to catch it
+go.py 300 app57 home 30 ACTION@TIME...  one run with taps, shell commands, traces and shots in a line: start here
 ```

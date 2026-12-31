@@ -128,6 +128,7 @@ struct S5L8940PMUState {
     uint8_t ptr;
     bool ptr_set;           /* the first byte of a write names the register */
     uint32_t rtc_latch;     /* the counter as of the read of its first byte */
+    bool vbus_broken;       /* the "vbus" input is low (for a few ms, so not saved) */
     uint32_t vbat_mv;       /* "vbat-mv": the battery's voltage, ADC muxes 0 and 4 */
     uint32_t gpio_levels;   /* "gpio-levels": what the GPIO inputs read, a bit each */
 };
@@ -180,7 +181,7 @@ static uint16_t pmu_adc_sample(S5L8940PMUState *s, unsigned chan)
     case 8:
         return 0x418;
     case 15:
-        return 0xe8c;
+        return s->vbus_broken ? 0 : 0xe8c;
     default:
         return 0x800;
     }
@@ -306,6 +307,12 @@ static void pmu_reset(DeviceState *dev)
     qatomic_set(&pmu_shutdown_confirmed, 0);   /* powered on again */
 }
 
+/* The TriStar breaks the cable's power for a moment to see that it can (s5l8940_tristar.c): only the voltage shows it. */
+static void pmu_vbus(void *opaque, int n, int level)
+{
+    S5L8940_PMU(opaque)->vbus_broken = !level;
+}
+
 static void pmu_button(void *opaque, int n, int level)
 {
     S5L8940PMUState *s = opaque;
@@ -324,6 +331,7 @@ static void pmu_init(Object *obj)
     qdev_init_gpio_out(DEVICE(obj), &s->irq, 1);
     qdev_init_gpio_out_named(DEVICE(obj), s->gpio, "gpio", PMU_MAX_GPIOS);
     qdev_init_gpio_in_named(DEVICE(obj), pmu_button, "button", 2);
+    qdev_init_gpio_in_named(DEVICE(obj), pmu_vbus, "vbus", 1);
     s->vbat_mv = 4037;
     object_property_add_uint32_ptr(obj, "vbat-mv", &s->vbat_mv, OBJ_PROP_FLAG_READWRITE);
     object_property_add_uint32_ptr(obj, "gpio-levels", &s->gpio_levels, OBJ_PROP_FLAG_READWRITE);

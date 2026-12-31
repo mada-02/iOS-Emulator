@@ -79,6 +79,7 @@ static const std::map<std::string, Family> kBoardFamilies = {
     {"n18ap", Family::A4},      {"n81ap", Family::A4},      {"n88ap", Family::A4},
     {"n90ap", Family::A4},      {"k48ap", Family::A4},      {"n94ap", Family::A5},
     {"k93ap", Family::A5},      {"k93aap", Family::A5},
+    {"n78ap", Family::A5},      {"p105ap", Family::A5},
 };
 
 bool KnownBoard(const std::string &board) { return kBoardFamilies.contains(board); }

@@ -106,6 +106,13 @@ static void scanout_vm_state(void *opaque, bool running, RunState state)
     }
 }
 
+/* At this flush the memory is still the surface's: only a page written later has another owner (gles_surface_page_lost). */
+static void scanout_stamp(GLESSurface *s)
+{
+    gles_surface_changed(s);
+    s->gen = gles_gen;
+}
+
 /* Whether a flush may leave the rendered surface `s` on the GPU until the panel shows it. */
 static bool scanout_defer(GLuint texture, GLESSurface *s)
 {
@@ -126,11 +133,13 @@ static bool scanout_defer(GLuint texture, GLESSurface *s)
     }
     for (unsigned i = 0; i < scanout.n; i++) {
         if (scanout.wait[i].s == s) {
+            scanout_stamp(s);
             return true;
         }
     }
     for (unsigned i = 0; i < SCANOUT_BASES && scanout.n < ARRAY_SIZE(scanout.wait); i++) {
         if (qatomic_read(&scanout.base[i]) == scanout_key(s->pages[0])) {
+            scanout_stamp(s);
             scanout.wait[scanout.n] = (typeof(scanout.wait[0])){ gh_current, texture, s, 0 };
             qatomic_set(&scanout.n, scanout.n + 1);
             return true;

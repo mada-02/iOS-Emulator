@@ -34,6 +34,7 @@ std::string SkinFile(const std::string &board) {
         {"n90ap", "iphone-4.svg"},      {"k48ap", "ipad.svg"},          {"n94ap", "iphone-4.svg"},
         {"k93ap", "ipad.svg"},
         {"k93aap", "ipad.svg"},
+        {"n78ap", "ipod-touch-5g.svg"}, {"p105ap", "ipad-mini.svg"},
     };
     auto found = files.find(board);
     return found != files.end() ? found->second : "ipod-touch-2g.svg";

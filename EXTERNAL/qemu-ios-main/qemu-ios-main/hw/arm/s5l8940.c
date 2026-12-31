@@ -1,6 +1,7 @@
 /*
  * The Apple S5L8940X ("A5") boards, two Cortex-A9s: iPhone 4S (N94AP, -M iPhone-4S), iPad 2 (K93AP, -M iPad-2)
- * and, on the S5L8942X, the 2012 iPad 2 (K93AAP, -M iPad-2-2012).
+ * and, on the S5L8942X, the 2012 iPad 2 (K93AAP, -M iPad-2-2012), iPod touch 5 (N78AP, -M iPod-Touch-5G) and iPad mini
+ * (P105AP, -M iPad-mini).
  * What differs per board is its S5L8940Board; the rest of the file is the SoC.
  *
  * The kernel is entered directly, with no boot ROM or iBoot. A peripheral
@@ -83,16 +84,25 @@ typedef struct S5L8940Board {
      */
     uint8_t product_id[20];
     S5L8940I2CDevice i2c[9];             /* in creation order (the snapshot's); the accelerometer before the gyro */
-    const char *accel_dt, *gyro_dt;      /* their "orientation" in the DT (ios_dt_mount) */
+    const char *accel_dt, *gyro_dt;      /* their "orientation" in the DT (ios_dt_mount), and the compass's */
+    const char *compass_dt;
+    uint16_t accel_int[2];               /* the AP3DSH's INT1 and INT2 pins, as mt_atn below (0: the LIS331DLH's aren't modeled) */
     uint16_t gyro_int[2];                /* the gyro's INT1 and INT2 pins, as mt_atn below */
+    uint16_t pmu_int;                    /* the PMU's interrupt pin, active low (0: 0x00d) */
     uint32_t pmu_gpio_levels;            /* the PMU's GPIO inputs that rest high */
+    uint16_t tristar_int;                /* the Lightning connector's TriStar's interrupt pin */
     const MTSensorProfile *mt_profile;   /* the sensor the digitizer reports */
     bool touch_landscape;                /* a portrait digitizer under a panel that scans landscape */
     uint16_t mt_atn;                     /* the digitizer's interrupt, and the buttons that aren't on the same GPIO */
-    uint16_t volup, voldown, ringer;     /* everywhere: port << 8 | pin (S5L8930_GPIO_PIN) */
-    uint16_t gauge_mah;
+    uint16_t volup, voldown;             /* everywhere: port << 8 | pin (S5L8930_GPIO_PIN) */
+    uint16_t ringer;                     /* the ring/silent switch (0: none) */
+    uint16_t gauge_mah;                  /* the battery's, for the gas gauge on uart5 (0: none) */
+    uint8_t console_uart;                /* the kernel's console, -serial (the DT's boot-console) */
     BCMSDIOChip wifi;                    /* the chip as AppleBCMWLAN matches it, but for its address (wifi-mac=) */
+    bool cs42l81;                        /* the codec on spi2 and the speaker behind an MCA, not a CS42L63 on i2c0 */
     bool wifi_on_usb;                    /* on the EHCI's port 3 (HSIC), else an SDIO card */
+    uint8_t wifi_reset;                  /* on USB (DT usb-ehci/wlan): the PMU's GPIO that resets it, and the pins */
+    uint16_t wifi_host_ready, wifi_device_ready;
 } S5L8940Board;
 
 static const S5L8940Board s5l8940_n94 = {
@@ -115,6 +125,7 @@ static const S5L8940Board s5l8940_n94 = {
     },
     .accel_dt = "ff00000000ff00000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .compass_dt = "ff000000000100000000ff00",
     .gyro_int = { 0x401, 0x400 },
     .mt_profile = &mt_profile_n94,
     .mt_atn = 0x205,
@@ -128,6 +139,7 @@ static const S5L8940Board s5l8940_n94 = {
         .fw_version = "wl0: Oct  5 2012 17:36:03 version 5.90.100.5",
     },
     .wifi_on_usb = true,
+    .wifi_reset = 0xa, .wifi_host_ready = 0x507, .wifi_device_ready = 0x307,
 };
 
 /* A BCM4329 C0: "K94 Second - 4329c0", the module all the iPad 2s share. */
@@ -156,6 +168,7 @@ static const S5L8940Board s5l8940_k93 = {
     },
     .accel_dt = "00010000ff0000000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .compass_dt = "00010000ff00000000000100",
     .gyro_int = { 0x401, 0x201 },
     .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */
     .mt_profile = &mt_profile_k93,
@@ -185,6 +198,7 @@ static const S5L8940Board s5l8940_k93a = {
     },
     .accel_dt = "00010000ff0000000000ff00",
     .gyro_dt = "ff00000000ff000000000100",
+    .compass_dt = "00010000ff00000000000100",
     .gyro_int = { 0x401, 0x201 },
     .pmu_gpio_levels = 1 << 0xe,
     .mt_profile = &mt_profile_k93,
@@ -193,6 +207,77 @@ static const S5L8940Board s5l8940_k93a = {
     .volup = 0x002, .voldown = 0x003, .ringer = 0x004,
     .gauge_mah = 6930,
     .wifi = IPAD2_WIFI,
+};
+
+/* A BCM4334 B3 ("N41/N78/P10x Heineken - 4334B3 - Murata"): 7.x and later no longer know the B2 Murata made. */
+#define BCM4334_WIFI { \
+    .manfid = 0x02d0, .prodid = 0x4334,                                                             \
+    .vers1 = { "s=B3", "M=HEIN V=m" },                                                              \
+    .no_common_funce = true,                                                                        \
+    .fw_version = "wl0: Jan 25 2013 00:00:00 version 6.10.56.217",                                  \
+}
+
+/* The iPod touch 5: no gas gauge, no ring switch, no compass and no light sensor. */
+static const S5L8940Board s5l8940_n78 = {
+    .desc = "iPod touch 5G (N78AP, S5L8942X)",
+    .board_id = 0x00,
+    .product_id = { 0xe8, 0x83, 0x45, 0xeb, 0xe8, 0x63, 0x1f, 0xee, 0x00, 0xd4,
+                    0x0e, 0xef, 0xdd, 0xde, 0x24, 0x91, 0x95, 0xe6, 0x7f, 0x1e },
+    .i2c = {
+        { 0, 0x74, TYPE_S5L8940_D1881 },
+        { 0, 0x1a, TYPE_TRISTAR },
+        { 0, 0x40, TYPE_CS35L19 },            /* the speaker's amplifier */
+        { 2, 0x1d, TYPE_AP3DSH },
+        { 2, 0x6a, TYPE_S5L8930_L3G4200D },
+    },
+    .accel_dt = "000100000100000000000100",
+    .gyro_dt = "0100000000ff00000000ff00",
+    .accel_int = { 0x706, 0x404 },
+    .gyro_int = { 0x401, 0x705 },
+    .tristar_int = 0x204,
+    .mt_profile = &mt_profile_n78,
+    .mt_atn = 0x205,
+    .volup = 0x002, .voldown = 0x003,
+    .console_uart = 1,
+    .cs42l81 = true,
+    .wifi = BCM4334_WIFI,
+    .wifi_on_usb = true,
+    .wifi_reset = 0xa, .wifi_host_ready = 0x100, .wifi_device_ready = 0x101,
+};
+
+/* The iPad mini with Wi-Fi only: the iPad 2's PMU and panel size, the iPod touch 5's other parts. */
+static const S5L8940Board s5l8940_p105 = {
+    .desc = "iPad mini Wi-Fi (P105AP, S5L8942X)",
+    .board_id = 0x0a,
+    .product_id = { 0x73, 0xcc, 0x85, 0x00, 0x6f, 0x23, 0xad, 0x68, 0x21, 0xeb,
+                    0xe3, 0x50, 0x1c, 0x86, 0x5c, 0xad, 0x4c, 0x7d, 0x7c, 0x31 },
+    .i2c = {
+        { 0, 0x3c, TYPE_S5L8940_D1946 },
+        { 0, 0x1a, TYPE_TRISTAR },
+        { 0, 0x40, TYPE_CS35L19 },            /* an amplifier for each speaker */
+        { 0, 0x41, TYPE_CS35L19 },
+        { 1, 0x0c, TYPE_S5L8930_AK8963 },
+        { 2, 0x1d, TYPE_AP3DSH },
+        { 2, 0x39, TYPE_S5L8930_TSL2581 },
+        { 2, 0x6a, TYPE_S5L8930_L3G4200D },
+    },
+    .accel_dt = "ff00000000ff00000000ff00",
+    .gyro_dt = "00ff00000100000000000100",
+    .compass_dt = "ff00000000ff000000000100",
+    .accel_int = { 0x706, 0x400 },
+    .gyro_int = { 0x401, 0x705 },
+    .pmu_int = 0x203,
+    .tristar_int = 0xa06,
+    .pmu_gpio_levels = 1 << 0xc | 1 << 0xd,  /* two hall effect sensors for the cover */
+    .mt_profile = &mt_profile_p105,
+    .touch_landscape = true,
+    .mt_atn = 0x206,
+    .volup = 0x002, .voldown = 0x003, .ringer = 0x004,
+    .gauge_mah = 4440,
+    .cs42l81 = true,
+    .wifi = BCM4334_WIFI,
+    .wifi_on_usb = true,
+    .wifi_reset = 0x3, .wifi_host_ready = 0x602, .wifi_device_ready = 0x603,
 };
 
 #define TYPE_S5L8940_MACHINE "s5l8940-machine"
@@ -481,7 +566,7 @@ static void s5l8940_set_button(S5L8940MachineState *s, int pin, bool down)
  */
 static void s5l8940_apply_ring_switch(S5L8940MachineState *s)
 {
-    if (s->gpio) {
+    if (s->gpio && s->board->ringer) {
         s5l8930_gpio_set_rest_level(s->gpio, S5L8930_GPIO_PIN(s->board->ringer), !s->ring_silent);
     }
 }
@@ -902,10 +987,10 @@ static void s5l8940_add_usb_wifi(S5L8940MachineState *s, DeviceState *ehci)
     object_property_set_link(OBJECT(wifi), "dongle", OBJECT(dongle), &error_abort);
     qdev_prop_set_string(wifi, "port", "3");
     qdev_realize_and_unref(wifi, BUS(&SYS_BUS_EHCI(ehci)->ehci.bus), &error_fatal);
-    /* DT usb-ehci/wlan: device_reset (the PMU's GPIO 0xa), host_ready 0x507, device_ready 0x307 */
-    qdev_connect_gpio_out_named(DEVICE(s->pmu), "gpio", 0xa, qdev_get_gpio_in_named(wifi, "reset", 0));
-    qdev_connect_gpio_out(s->gpio, S5L8930_GPIO_PIN(0x507), qdev_get_gpio_in_named(wifi, "host-ready", 0));
-    qdev_connect_gpio_out_named(wifi, "device-ready", 0, qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(0x307)));
+    qdev_connect_gpio_out_named(DEVICE(s->pmu), "gpio", s->board->wifi_reset, qdev_get_gpio_in_named(wifi, "reset", 0));
+    qdev_connect_gpio_out(s->gpio, S5L8930_GPIO_PIN(s->board->wifi_host_ready), qdev_get_gpio_in_named(wifi, "host-ready", 0));
+    qdev_connect_gpio_out_named(wifi, "device-ready", 0,
+                                qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->wifi_device_ready)));
 }
 
 static void s5l8940_init(MachineState *machine)
@@ -1010,16 +1095,17 @@ static void s5l8940_init(MachineState *machine)
     sbd = SYS_BUS_DEVICE(dev);
     qdev_prop_set_uint32(dev, "ports", S5L8940_GPIO_PORTS);
     qdev_prop_set_uint32(dev, "int-groups", S5L8940_GPIO_INT_GROUPS);
+    qdev_prop_set_bit(dev, "straps", false);        /* 0x607 is the iPad mini's i2c1 clock: low, its driver panicked */
     sysbus_realize_and_unref(sbd, &error_fatal);
     sysbus_mmio_map(sbd, 0, S5L8940_GPIO_BASE);
     sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_GPIO));
     /*
-     * The 4S's HSIC radios' DEVICE_READY inputs (DT usb-ehci/hsic-baseband function-device_ready 0x201,
-     * usb-ehci/wlan 0x307) rest low: there's no baseband, and the Wi-Fi chip raises its own once it's up.
+     * The HSIC radios' DEVICE_READY inputs rest low: there's no baseband (the 4S's DT usb-ehci/hsic-baseband
+     * function-device_ready 0x201), and the Wi-Fi chip raises its own once it's up.
      */
     if (s->board->wifi_on_usb) {
         s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x201), false);
-        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x307), false);
+        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(s->board->wifi_device_ready), false);
     }
     s5l8940_apply_ring_switch(s);
 
@@ -1034,7 +1120,7 @@ static void s5l8940_init(MachineState *machine)
     qdev_prop_set_uint64(dev, "dram-size", S5L8940_DRAM_SIZE);
     qdev_prop_set_uint32(dev, "uart-base", S5L8940_UART_BASE(0));
     qdev_prop_set_uint32(dev, "paced-base", S5L8940_I2S_BASE(0));
-    qdev_prop_set_uint32(dev, "paced-ports", 4);
+    qdev_prop_set_uint32(dev, "paced-ports", s->board->cs42l81 ? 8 : 4);     /* the MCAs are at 6 and 7 */
     qdev_prop_set_uint8(dev, "version", 3);         /* DT cdma-version */
     sbd = SYS_BUS_DEVICE(dev);
     sysbus_realize_and_unref(sbd, &error_fatal);
@@ -1101,11 +1187,24 @@ static void s5l8940_init(MachineState *machine)
         sysbus_realize_and_unref(sbd, &error_fatal);
         sysbus_mmio_map(sbd, 0, S5L8940_I2S_BASE(i));
     }
+    /* The S5L8942's two MCAs: mca0 plays on the speaker, mca1 takes the voice processor's reference. */
+    for (i = 6; s->board->cs42l81 && i < 8; i++) {
+        dev = qdev_new(TYPE_S5L8930_I2S);
+        qdev_prop_set_uint8(dev, "port", i);
+        qdev_prop_set_bit(dev, "mca", true);
+        qdev_prop_set_bit(dev, "audio-out", i == 6);
+        sysbus_realize_and_unref(SYS_BUS_DEVICE(dev), &error_fatal);
+        sysbus_mmio_map(SYS_BUS_DEVICE(dev), 0, S5L8940_I2S_BASE(i));
+    }
+    if (s->board->cs42l81) {
+        ipod_touch_spi_create(S5L8940_SPI_BASE(2), s5l8940_irq(s, S5L8940_IRQ_SPI(2)), 2, TYPE_CS42L81, false);
+    }
 
     /* I2C controllers (i2c,s5l8940x; hw/arm/s5l8940_i2c.c) and the board's slaves. */
     {
         const S5L8940I2CDevice *slaves = s->board->i2c;
         I2CBus *bus[3];
+        DeviceState *compass = NULL;
 
         for (i = 0; i < 3; i++) {
             dev = qdev_new(TYPE_S5L8940_I2C);
@@ -1118,11 +1217,18 @@ static void s5l8940_init(MachineState *machine)
         for (i = 0; i < ARRAY_SIZE(s->board->i2c) && slaves[i].type; i++) {
             I2CSlave *slave = i2c_slave_new(slaves[i].type, slaves[i].addr);
 
-            if (!strcmp(slaves[i].type, TYPE_LIS302DL)) {
+            bool accel = object_dynamic_cast(OBJECT(slave), TYPE_LIS302DL);
+
+            if (accel) {
                 s->accel = LIS302DL(slave);
                 object_property_add_child(OBJECT(machine), "accelerometer", OBJECT(slave));   /* orientation */
-                qdev_prop_set_uint8(DEVICE(slave), "whoami", 0x32);   /* LIS331DLH */
+                qdev_prop_set_uint8(DEVICE(slave), "whoami",
+                                    s->board->accel_int[0] ? ACCEL_WHOAMI_AP3DSH : ACCEL_WHOAMI_LIS331DLH);
                 qdev_prop_set_string(DEVICE(slave), "dt-orientation", s->board->accel_dt);
+            }
+            if (object_dynamic_cast(OBJECT(slave), TYPE_S5L8930_AK8973)) {
+                compass = DEVICE(slave);
+                qdev_prop_set_string(compass, "dt-orientation", s->board->compass_dt);
             }
             if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D)) {
                 qdev_prop_set_string(DEVICE(slave), "dt-orientation", s->board->gyro_dt);
@@ -1132,8 +1238,12 @@ static void s5l8940_init(MachineState *machine)
                 }
             }
             i2c_slave_realize_and_unref(slave, bus[slaves[i].bus], &error_fatal);
-            if (!strcmp(slaves[i].type, TYPE_LIS302DL)) {
+            if (accel) {
                 lis302dl_apply_orientation(s->accel, 1);     /* upright; its init ran before the mount was set */
+                for (int n = 0; n < 2 && s->board->accel_int[n]; n++) {
+                    qdev_connect_gpio_out(DEVICE(slave), n,
+                                          qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->accel_int[n])));
+                }
             }
             if (!strcmp(slaves[i].type, TYPE_S5L8930_L3G4200D)) {
                 /* Pin levels, not inverted. Unwired, iOS slowed to a crawl once it knew it had a gyro (product_id). */
@@ -1145,14 +1255,21 @@ static void s5l8940_init(MachineState *machine)
                     s5l8930_l3g_set_accel(DEVICE(slave), s->accel);
                 }
             }
+            if (!strcmp(slaves[i].type, TYPE_TRISTAR)) {
+                qdev_connect_gpio_out(DEVICE(slave), 0, qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->tristar_int)));
+                qdev_connect_gpio_out_named(DEVICE(slave), "power", 0,
+                                            qdev_get_gpio_in_named(DEVICE(s->pmu), "vbus", 0));     /* made before it */
+            }
             if (object_dynamic_cast(OBJECT(slave), TYPE_S5L8940_PMU)) {
                 s->pmu = OBJECT(slave);
                 object_property_set_uint(s->pmu, "gpio-levels", s->board->pmu_gpio_levels, &error_abort);
                 s5l8940_battery_update(s);
-                /* the PMU interrupts on GPIO 0x0d, active low (DT pmu interrupts {0xd, 1}) */
                 qdev_connect_gpio_out(DEVICE(slave), 0,
-                                      qemu_irq_invert(qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(0x00d))));
+                                      qemu_irq_invert(qdev_get_gpio_in(s->gpio, S5L8930_GPIO_PIN(s->board->pmu_int ?: 0x00d))));
             }
+        }
+        if (compass && s->accel) {
+            s5l8930_ak8973_set_accel(compass, s->accel);     /* how the device is held turns its field */
         }
     }
 
@@ -1313,8 +1430,8 @@ static void s5l8940_init(MachineState *machine)
     qemu_input_handler_register(s->gpio, &s5l8940_mtt_handler);
 
     /*
-     * Samsung UARTs, as the device trees have them (the iPad 2 has no uart1): uart0 is the kernel's
-     * console (-serial), uart1 its debug port (the second -serial); uart3
+     * Samsung UARTs, as the device trees have them (the iPad 2 has no uart1, the iPod no uart0): the board's
+     * console_uart is the kernel's console (-serial), uart1 else its debug port (the second -serial); uart3
      * (Bluetooth HCI) is silent: nothing is attached, as on the fork's A4
      * boards, but the block must exist, or AppleOnboardSerial's rx DMA path
      * reads zeros where it expects FIFO status and panics on its queue
@@ -1324,7 +1441,8 @@ static void s5l8940_init(MachineState *machine)
         if (i == 2) {
             continue;
         }
-        exynos4210_uart_create(S5L8940_UART_BASE(i), 256, i, i < 2 ? serial_hd(i) : NULL,
+        exynos4210_uart_create(S5L8940_UART_BASE(i), 256, i,
+                               i == s->board->console_uart ? serial_hd(0) : i == 1 ? serial_hd(1) : NULL,
                                s5l8940_irq(s, S5L8940_IRQ_UART(i)), true);
     }
     /*
@@ -1335,11 +1453,13 @@ static void s5l8940_init(MachineState *machine)
      * one-off estimate from the battery voltage. The level is the
      * battery-level property (default 80), charging while the USB host's cable is in (always here).
      */
-    s->gauge = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL, &error_abort);
-    s5l8930_hdq_set_capacity(s->gauge, s->board->gauge_mah);
-    s5l8930_hdq_set_device_type(s->gauge, 0x0540);
-    s5l8930_hdq_set_battery(s->gauge, s->battery_level, true);
-    exynos4210_uart_create(S5L8940_UART_BASE(5), 16, 5, s->gauge, s5l8940_irq(s, S5L8940_IRQ_UART(5)), true);
+    if (s->board->gauge_mah) {
+        s->gauge = qemu_chardev_new(NULL, TYPE_CHARDEV_S5L8930_HDQ, NULL, NULL, &error_abort);
+        s5l8930_hdq_set_capacity(s->gauge, s->board->gauge_mah);
+        s5l8930_hdq_set_device_type(s->gauge, 0x0540);
+        s5l8930_hdq_set_battery(s->gauge, s->battery_level, true);
+        exynos4210_uart_create(S5L8940_UART_BASE(5), 16, 5, s->gauge, s5l8940_irq(s, S5L8940_IRQ_UART(5)), true);
+    }
 
     qemu_register_reset(s5l8940_cpu_reset, s);
     vmstate_register_any(NULL, &vmstate_s5l8940, s);
@@ -1582,6 +1702,16 @@ static const TypeInfo s5l8940_board_types[] = {
         .parent = TYPE_S5L8940_MACHINE,
         .class_init = s5l8940_board_class_init,
         .class_data = &s5l8940_k93a,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPod-Touch-5G"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_n78,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-mini"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_p105,
     },
 };
 

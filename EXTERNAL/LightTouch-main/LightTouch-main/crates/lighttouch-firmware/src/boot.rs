@@ -28,6 +28,8 @@ pub enum Board {
     N94,
     K93,
     K93A,
+    N78,
+    P105,
 }
 
 impl Board {
@@ -44,6 +46,8 @@ impl Board {
             "n94ap" => Board::N94,
             "k93ap" => Board::K93,
             "k93aap" => Board::K93A,
+            "n78ap" => Board::N78,
+            "p105ap" => Board::P105,
             _ => return None,
         })
     }
@@ -60,6 +64,8 @@ impl Board {
             Board::N94 => "n94ap",
             Board::K93 => "k93ap",
             Board::K93A => "k93aap",
+            Board::N78 => "n78ap",
+            Board::P105 => "p105ap",
         }
     }
     pub fn soc(self) -> Soc {
@@ -68,7 +74,7 @@ impl Board {
             Board::N72 => Soc::S5l8720,
             Board::N18 | Board::N88 => Soc::S5l8920,
             Board::K48 | Board::N81 | Board::N90 => Soc::S5l8930,
-            Board::N94 | Board::K93 | Board::K93A => Soc::S5l8940,
+            Board::N94 | Board::K93 | Board::K93A | Board::N78 | Board::P105 => Soc::S5l8940,
         }
     }
     pub fn product_type(self) -> &'static str {
@@ -84,6 +90,8 @@ impl Board {
             Board::N94 => "iPhone4,1",
             Board::K93 => "iPad2,1",
             Board::K93A => "iPad2,4",
+            Board::N78 => "iPod5,1",
+            Board::P105 => "iPad2,5",
         }
     }
     pub fn marketing_name(self) -> &'static str {
@@ -98,6 +106,8 @@ impl Board {
             Board::N90 => "iPhone 4",
             Board::N94 => "iPhone 4S",
             Board::K93 | Board::K93A => "iPad 2",
+            Board::N78 => "iPod touch (5th generation)",
+            Board::P105 => "iPad mini",
         }
     }
     pub fn is_phone(self) -> bool {

@@ -222,6 +222,8 @@ void s5l8930_ltc4099_set_charging(DeviceState *dev, bool charging);
 #define TYPE_S5L8930_AK8973 "s5l8930.ak8973"
 /* AK8975B at 0x0c on i2c0 (the iPhone 4's): the same "heading" and pose. */
 #define TYPE_S5L8930_AK8975 "s5l8930.ak8975"
+/* AK8963 (the iPad mini's): an AK8975 with 16-bit readings. Both take the DT node's mount as "dt-orientation". */
+#define TYPE_S5L8930_AK8963 "s5l8930.ak8963"
 /* L3G4200D gyroscope at 0x68 on i2c2 ("gyro,ap3gdl"); gpio-out 0/1 = INT1/INT2 pin levels. */
 #define TYPE_S5L8930_L3G4200D "s5l8930.l3g4200d"
 /* The accelerometer whose gravity vector gives the compass its pose. */
@@ -331,6 +333,7 @@ extern hwaddr s5l8930_nco_bclk0;
 unsigned s5l8930_i2s_rate(unsigned port);
 /* The same, with the port's output voice set to it while TX runs: a CDMA chain's start. */
 unsigned s5l8930_i2s_sync_rate(unsigned port);
+unsigned s5l8930_i2s_frame_bytes(unsigned port);     /* 4, or 2 on an MCA with a single speaker */
 /* A paced CDMA chain's bytes for a TX FIFO in one go; 0 if fifo is no port's TX FIFO. */
 uint32_t s5l8930_i2s_tx_bulk(hwaddr fifo, const uint8_t *buf, uint32_t len);
 #define S5L8930_CDMA_CHANNELS    0x26

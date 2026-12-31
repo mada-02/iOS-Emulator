@@ -1,4 +1,5 @@
-//! A5Board: the iPhone 4S (n94ap, recipe "n94") and the iPad 2 (k93ap, "k93"; k93aap, "k93a"), all experimental, on the engine's
+//! A5Board: the iPhone 4S (n94ap, recipe "n94"), the iPad 2 (k93ap, "k93"; k93aap, "k93a"), the iPod touch 5 (n78ap, "n78")
+//! and the iPad mini (p105ap, "p105"), all experimental, on the engine's
 //! hw/arm/s5l8940.c. The machine and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu),
 //! which first booted the 4S.
 //!
@@ -157,6 +158,8 @@ impl Board for A5Board {
     fn seed_prefix(&self) -> String {
         match self.board {
             Hardware::N94 => "iphone4s",
+            Hardware::N78 => "ipod5",
+            Hardware::P105 => "ipadmini",
             _ => "ipad2",
         }
         .into()

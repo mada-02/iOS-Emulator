@@ -139,6 +139,11 @@ bool s5l8940_iop_io_failed(void);
 #define TYPE_S5L8940_PMU "s5l8940.pmu"
 #define TYPE_S5L8940_D1881 "s5l8940.d1881"   /* iPhone 4S, at 0x74 */
 #define TYPE_S5L8940_D1946 "s5l8940.d1946"   /* iPad 2, at 0x3c */
+/*
+ * The Lightning connector's switch and id reader on i2c0 (hw/arm/s5l8940_tristar.c). GPIO out 0 is its interrupt, out
+ * "power" is low while it breaks the cable's power, for the PMU's in "vbus".
+ */
+#define TYPE_TRISTAR "tristar"
 /* The guest powered itself off (its standby write, or a halt with the cable in): qemu_ios_ui's latch. */
 bool s5l8940_pmu_guest_shutdown_confirmed(void);
 #define S5L8940_AIC_MAX_CPUS     4

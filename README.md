@@ -1,7 +1,7 @@
 # iOS Emulator
 
 Runs classic iPhone OS and iOS (1.0 to 7.1) on Windows: the iPod touch, iPhone 3GS, iPhone 4 and iPad,
-and experimentally the iPhone 4S, emulated with [qemu-ios](https://github.com/blake-lucas/qemu-ios). Devices can be **jailbroken with Cydia**
+and experimentally the iPhone 4S, iPad 2, iPod touch 5 and iPad mini, emulated with [qemu-ios](https://github.com/blake-lucas/qemu-ios). Devices can be **jailbroken with Cydia**
 when they're prepared, and the app exposes the device to developers: its whole filesystem, a root
 terminal, app installs, the system log and SSH, so tweaks can be built and tested without the hardware.
 
@@ -120,13 +120,14 @@ With the web proxy off, bytes pass through untouched and iOS talks to websites i
 `http` sites and Cydia's repositories work. The proxy never connects to your own computer or local
 network.
 
-### The iPhone 4S and iPad 2 (experimental)
+### The iPhone 4S, iPad 2, iPod touch 5 and iPad mini (experimental)
 
-The iPhone 4S and the iPad 2 have Apple's A5 chip, and they're marked **Experimental**. On the iPhone 4S, iOS 5.0,
+These devices have Apple's A5 chip, and they're marked **Experimental**. On the iPhone 4S, iOS 5.0,
 5.1.1, 6.1.3, 7.0, 7.1.2, 8.4.1 and 9.3.6 have been checked to start, and save states work. Internet works on
 all of them but 7.0, where it's untried. The other versions are listed but untried. Jailbreaking is checked on
 6.1.3, 7.1.2, 8.4.1 and 9.3.6, without Substrate (so no tweaks) from iOS 7 on. iOS 9.3.6 is slow, and its first
-starts take several minutes each. The iPad 2 (Wi-Fi, 2011 and 2012) has 6.1.3, 7.1.2, 8.4.1 and 9.3.5, all checked.
+starts take several minutes each. The iPad 2 (Wi-Fi, 2011 and 2012), iPod touch 5 and iPad mini (Wi-Fi) have
+6.1.3, 7.1.2, 8.4.1 and 9.3.5, all checked.
 The details are in [notes/iphone-4s](notes/iphone-4s/README.md) and [notes/other-a5](notes/other-a5/README.md).
 
 ## Building and running

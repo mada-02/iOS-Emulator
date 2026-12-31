@@ -11,6 +11,12 @@
 #define TYPE_LIS302DL                 "lis302dl"
 OBJECT_DECLARE_SIMPLE_TYPE(LIS302DLState, LIS302DL)
 
+/*
+ * AP3DSH (ST's LIS3DSH for Apple: the iPod touch 5, the iPad mini), the same device in the hand behind other registers:
+ * 16-bit readings and a FIFO. GPIO outs 0 and 1 are its INT1 and INT2.
+ */
+#define TYPE_AP3DSH                   "ap3dsh"
+
 #define ACCEL_WHOAMI	0x0F
 #define ACCEL_STATUS    0x27
 #define ACCEL_OUT_X     0x29
@@ -28,6 +34,7 @@ OBJECT_DECLARE_SIMPLE_TYPE(LIS302DLState, LIS302DL)
 /* LIS331DLH (ST datasheet): WHO_AM_I 0x32, CTRL_REG2 BOOT is bit 7. */
 #define ACCEL_WHOAMI_LIS331DLH 0x32
 #define ACCEL_CTRL_REG2_BOOT_LIS331 0x80
+#define ACCEL_WHOAMI_AP3DSH 0x3F
 
 #define ACCEL_CTRL_REG1_XEN 0x01
 #define ACCEL_CTRL_REG1_YEN 0x02

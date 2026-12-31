@@ -247,7 +247,7 @@ typedef struct MTSensorProfile {
 } MTSensorProfile;
 
 extern const MTSensorProfile mt_profile_ipod, mt_profile_k48, mt_profile_n81, mt_profile_n88,
-                              mt_profile_n94, mt_profile_k93;
+                              mt_profile_n94, mt_profile_k93, mt_profile_n78, mt_profile_p105;
 
 typedef struct IPodTouchMultitouchState {
     SSIPeripheral ssidev;

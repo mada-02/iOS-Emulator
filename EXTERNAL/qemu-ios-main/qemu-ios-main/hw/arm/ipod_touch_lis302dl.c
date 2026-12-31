@@ -548,9 +548,231 @@ static const TypeInfo lis302dl_info = {
     .class_init    = lis302dl_class_init,
 };
 
+/*
+ * AP3DSH, as AppleAP3DSH drives it (n78 10B329, text 0x80b23c20). It starts in CTRL4 = 0x67 (100 Hz, three axes), CTRL3 =
+ * 0x40 (INT1 active high), CTRL5 = 0xc0 | full scale, CTRL6 = 0x10 (addresses count up). Either it reads OUT now and
+ * then, or CoreMotion streams: CTRL6 |= 0x46 turns on the FIFO and its watermark on INT1, CTRL3 |= 8 INT1 itself, and
+ * the interrupt handler reads FIFO_SRC and, once more samples wait than the watermark, all of them in one burst.
+ * INT2 is the state machines', which aren't modeled: it stays at rest. Left unwired it read as asserted, and the driver's
+ * other handler, which reads 0x5f, took 260 interrupts a second.
+ */
+#define AP3_TEMP        0x0c            /* 36 C - the value */
+#define AP3_CTRL4       0x20            /* data rate [7:4] (0 off), axes [2:0] */
+#define AP3_CTRL3       0x23
+#define AP3_CTRL3_INT1  0x08
+#define AP3_CTRL3_HIGH  0x40            /* INT1 and INT2 active high */
+#define AP3_CTRL5       0x24            /* full scale [5:3] */
+#define AP3_CTRL6       0x25
+#define AP3_CTRL6_BOOT  0x80            /* reloads the trimming, and clears itself */
+#define AP3_CTRL6_FIFO  0x40
+#define AP3_CTRL6_WTM   0x04            /* watermark, and overrun, on INT1 */
+#define AP3_CTRL6_ORUN  0x02
+#define AP3_STATUS      0x27
+#define AP3_OUT_X_L     0x28
+#define AP3_OUT_Z_H     0x2d
+#define AP3_FIFO_CTRL   0x2e            /* mode [7:5], watermark [4:0] */
+#define AP3_FIFO_SRC    0x2f            /* watermark, overrun, empty, samples [4:0] */
+#define AP3_SLOTS       32
+
+OBJECT_DECLARE_SIMPLE_TYPE(AP3DSHState, AP3DSH)
+
+struct AP3DSHState {
+    LIS302DLState parent_obj;
+    uint8_t regs[0x80];
+    int16_t fifo[AP3_SLOTS * 3];         /* sample i is fifo[3 * i ..], the oldest first */
+    uint8_t level;
+    bool overrun;
+    QEMUTimer *timer;
+    qemu_irq pin[2];                     /* INT1, INT2 */
+};
+
+static unsigned ap3_mode(AP3DSHState *s)
+{
+    return s->regs[AP3_CTRL6] & AP3_CTRL6_FIFO ? s->regs[AP3_FIFO_CTRL] >> 5 : 0;
+}
+
+static uint8_t ap3_fifo_src(AP3DSHState *s)
+{
+    return (s->level > (s->regs[AP3_FIFO_CTRL] & 0x1f) ? 0x80 : 0) | (s->overrun ? 0x40 : 0) |
+           (s->level ? 0 : 0x20) | MIN(s->level, 0x1f);
+}
+
+static void ap3_update(AP3DSHState *s)
+{
+    bool high = s->regs[AP3_CTRL3] & AP3_CTRL3_HIGH;
+    uint8_t c6 = s->regs[AP3_CTRL6], src = ap3_fifo_src(s);
+    bool on = (s->regs[AP3_CTRL3] & AP3_CTRL3_INT1) && ap3_mode(s) &&
+              (((c6 & AP3_CTRL6_WTM) && (src & 0x80)) || ((c6 & AP3_CTRL6_ORUN) && (src & 0x40)));
+
+    qemu_set_irq(s->pin[0], on == high);
+    qemu_set_irq(s->pin[1], !high);
+}
+
+/* What the part reads now, in counts at CTRL5's full scale. */
+static void ap3_measure(AP3DSHState *s, int16_t out[3])
+{
+    static const double mg[8] = { 0.06, 0.12, 0.18, 0.24, 0.49, 0.49, 0.49, 0.49 };     /* per count: 2, 4, 6, 8, 16 g */
+    LIS302DLState *accel = &s->parent_obj;
+    double counts = 1000 / (64 * mg[(s->regs[AP3_CTRL5] >> 3) & 7]);
+
+    lis302dl_sample(accel, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL));
+    out[0] = CLAMP(lround(accel->out_x * counts), INT16_MIN, INT16_MAX);
+    out[1] = CLAMP(lround(accel->out_y * counts), INT16_MIN, INT16_MAX);
+    out[2] = CLAMP(lround(accel->out_z * counts), INT16_MIN, INT16_MAX);
+}
+
+/* The FIFO fills only while it's on; without it a sample is taken as it's read. */
+static void ap3_schedule(AP3DSHState *s)
+{
+    static const uint32_t period_us[10] = { 0, 320000, 160000, 80000, 40000, 20000, 10000, 2500, 1250, 625 };
+    unsigned rate = MIN(s->regs[AP3_CTRL4] >> 4, 9);
+
+    if (rate && ap3_mode(s)) {
+        timer_mod(s->timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) + period_us[rate] * 1000LL);
+    } else {
+        timer_del(s->timer);
+    }
+}
+
+static void ap3_tick(void *opaque)
+{
+    AP3DSHState *s = opaque;
+
+    if (s->level == AP3_SLOTS) {
+        s->overrun = true;
+        if (ap3_mode(s) != 1) {          /* a stream drops its oldest sample; FIFO mode stops */
+            memmove(s->fifo, s->fifo + 3, 3 * sizeof(int16_t) * --s->level);
+        }
+    }
+    if (s->level < AP3_SLOTS) {
+        ap3_measure(s, s->fifo + 3 * s->level++);
+    }
+    ap3_update(s);
+    ap3_schedule(s);
+}
+
+static uint8_t ap3_recv(I2CSlave *i2c)
+{
+    AP3DSHState *s = AP3DSH(i2c);
+    LIS302DLState *accel = &s->parent_obj;
+    uint8_t reg = accel->cmd & 0x7f, value;
+
+    if (reg == AP3_OUT_X_L) {
+        int16_t now[3];
+
+        if (ap3_mode(s) && s->level) {
+            memcpy(now, s->fifo, sizeof(now));
+        } else {
+            ap3_measure(s, now);
+        }
+        for (int i = 0; i < 3; i++) {
+            stw_le_p(&s->regs[AP3_OUT_X_L + 2 * i], now[i]);
+        }
+    }
+    value = reg == AP3_FIFO_SRC ? ap3_fifo_src(s) : s->regs[reg];
+    accel->cmd = reg == AP3_OUT_Z_H ? AP3_OUT_X_L : reg + 1;    /* a burst goes on with the next sample */
+    if (reg == AP3_OUT_Z_H && ap3_mode(s) && s->level) {
+        memmove(s->fifo, s->fifo + 3, 3 * sizeof(int16_t) * --s->level);
+        s->overrun = false;
+        ap3_update(s);
+    }
+    return value;
+}
+
+static int ap3_send(I2CSlave *i2c, uint8_t data)
+{
+    AP3DSHState *s = AP3DSH(i2c);
+    LIS302DLState *accel = &s->parent_obj;
+    uint8_t reg = accel->cmd & 0x7f;
+
+    if (!accel->pointer_set) {
+        accel->cmd = data;
+        accel->pointer_set = true;
+        return 0;
+    }
+    accel->cmd = reg + 1;
+    if (reg < AP3_CTRL4 || (reg >= AP3_STATUS && reg != AP3_FIFO_CTRL)) {
+        return 0;                        /* offsets and state machines: not modeled */
+    }
+    s->regs[reg] = reg == AP3_CTRL6 ? data & ~AP3_CTRL6_BOOT : data;
+    if (!ap3_mode(s)) {
+        s->level = 0;
+        s->overrun = false;
+    }
+    ap3_update(s);
+    if (reg == AP3_CTRL4 || !ap3_mode(s) || !timer_pending(s->timer)) {
+        ap3_schedule(s);
+    }
+    return 0;
+}
+
+static void ap3_reset(DeviceState *dev)
+{
+    AP3DSHState *s = AP3DSH(dev);
+
+    timer_del(s->timer);
+    memset(s->regs, 0, sizeof(s->regs));
+    s->regs[ACCEL_WHOAMI] = ACCEL_WHOAMI_AP3DSH;
+    s->regs[AP3_TEMP] = 11;              /* 25 C */
+    s->regs[AP3_STATUS] = 0x0f;          /* a sample is always there */
+    s->regs[AP3_CTRL3] = AP3_CTRL3_HIGH;
+    s->level = 0;
+    s->overrun = false;
+    ap3_update(s);
+}
+
+static void ap3_init(Object *obj)
+{
+    AP3DSHState *s = AP3DSH(obj);
+
+    s->timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, ap3_tick, s);
+    qdev_init_gpio_out(DEVICE(obj), s->pin, 2);
+}
+
+static int ap3_post_load(void *opaque, int version_id)
+{
+    ap3_schedule(opaque);
+    return 0;
+}
+
+static const VMStateDescription vmstate_ap3 = {
+    .name = TYPE_AP3DSH,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .post_load = ap3_post_load,
+    .fields = (const VMStateField[]) {
+        VMSTATE_STRUCT(parent_obj, AP3DSHState, 0, vmstate_lis302dl, LIS302DLState),
+        VMSTATE_UINT8_ARRAY(regs, AP3DSHState, 0x80),
+        VMSTATE_INT16_ARRAY(fifo, AP3DSHState, AP3_SLOTS * 3),
+        VMSTATE_UINT8(level, AP3DSHState),
+        VMSTATE_BOOL(overrun, AP3DSHState),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+static void ap3_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    I2CSlaveClass *k = I2C_SLAVE_CLASS(klass);
+
+    k->recv = ap3_recv;
+    k->send = ap3_send;
+    dc->vmsd = &vmstate_ap3;
+    device_class_set_legacy_reset(dc, ap3_reset);
+}
+
+static const TypeInfo ap3dsh_info = {
+    .name          = TYPE_AP3DSH,
+    .parent        = TYPE_LIS302DL,
+    .instance_size = sizeof(AP3DSHState),
+    .instance_init = ap3_init,
+    .class_init    = ap3_class_init,
+};
+
 static void lis302dl_register_types(void)
 {
     type_register_static(&lis302dl_info);
+    type_register_static(&ap3dsh_info);
 }
 
 type_init(lis302dl_register_types)

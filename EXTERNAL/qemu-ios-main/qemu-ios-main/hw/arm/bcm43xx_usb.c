@@ -1,13 +1,13 @@
 /*
- * A Broadcom BCM4330 on HSIC (USB between chips): the iPhone 4S's Wi-Fi, on the EHCI's port 3 (DT
- * usb-ehci/wlan). This is the USB half: the boot ROM that takes the firmware, then the pipes the firmware
+ * A Broadcom BCM4330 or BCM4334 on HSIC (USB between chips): the Wi-Fi of the iPhone 4S, and of the iPod touch 5 and iPad
+ * mini, on the EHCI's port 3 (DT usb-ehci/wlan). This is the USB half: the boot ROM that takes the firmware, then the pipes the firmware
  * serves. The firmware itself (CDC commands, events, the access point, the network backend) is the SDIO
  * dongle's, ipod_touch_sdio.c, which the machine makes without its SDIO bus and links here as "dongle".
  *
  * What AppleBCMWLANBusInterfaceHSIC expects (read off 10B329, text 0x8070b000; the protocol is Broadcom's own,
  * the one Linux' brcmfmac speaks over USB):
  *
- *   Power       The PMU's GPIO 0xa is the chip's reset, high to run. Out of it the chip raises DEVICE_READY (5.x's
+ *   Power       A GPIO of the PMU's is the chip's reset, high to run. Out of it the chip raises DEVICE_READY (5.x's
  *               driver waits for that), and from then on follows HOST_READY: raised, it connects; dropped, it leaves
  *               the bus and lowers DEVICE_READY until HOST_READY is back.
  *   Boot ROM    Control reads of the vendor type (0xc1): GETVER names the chip, RDHW reads its registers (the
@@ -54,11 +54,9 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM43xxUSBState, BCM43XX_USB)
 
 /*
  * The OTP, 16-bit words: the module's CIS lies from BCM_OTP_CIS on, and two of the words before it say where it
- * starts and ends (offsets in bits, hence the shift).
+ * starts and ends (offsets in bits, hence the shift). The end follows the start.
  */
 #define BCM_OTP_BASE    0x18000800
-#define BCM_OTP_START   0x18000828
-#define BCM_OTP_END     0x1800082a
 #define BCM_OTP_CIS     0x40
 #define BCM_OTP_SIZE    0x140
 #define BCM_OTP_SHIFT   3
@@ -69,10 +67,18 @@ OBJECT_DECLARE_SIMPLE_TYPE(BCM43xxUSBState, BCM43XX_USB)
 #define NOTIFY_LEN      8
 #define FRAMES_MAX      128             /* received frames waiting for the host; beyond them, frames drop */
 
+/* What the driver tells the chips apart by, before its firmware runs. */
+typedef struct BCM43xxChip {
+    uint32_t id, rev;                   /* GETVER's */
+    uint32_t otp_start;                 /* where the OTP says the CIS starts */
+    const USBDesc *desc;
+} BCM43xxChip;
+
 struct BCM43xxUSBState {
     USBDevice parent_obj;
 
-    IPodTouchSDIOState *dongle;
+    IPodTouchSDIOState *dongle;         /* its chip's prodid picks the BCM43xxChip */
+    const BCM43xxChip *chip;
     qemu_irq device_ready;
     USBEndpoint *intr, *bulk_in;
 
@@ -131,17 +137,24 @@ static const USBDescDevice bcm_device = {
     },
 };
 
-static const USBDesc bcm4330_desc = {
-    .id = {
-        .idVendor = 0x0a5c,
-        .idProduct = 0xbd19,
-        .bcdDevice = 0x0001,
-        .iManufacturer = STR_MANUFACTURER,
-        .iProduct = STR_PRODUCT,
-        .iSerialNumber = STR_SERIAL,
-    },
-    .high = &bcm_device,
-    .str = bcm_strings,
+#define BCM_DESC(product) {                 \
+    .id = {                                 \
+        .idVendor = 0x0a5c,                 \
+        .idProduct = product,               \
+        .bcdDevice = 0x0001,                \
+        .iManufacturer = STR_MANUFACTURER,  \
+        .iProduct = STR_PRODUCT,            \
+        .iSerialNumber = STR_SERIAL,        \
+    },                                      \
+    .high = &bcm_device,                    \
+    .str = bcm_strings,                     \
+}
+
+static const USBDesc bcm4330_desc = BCM_DESC(0xbd19), bcm4334_desc = BCM_DESC(0xbd1a);
+
+static const BCM43xxChip bcm_chips[] = {
+    { 0x4330, 4, 0x18000828, &bcm4330_desc },       /* rev 4 is the B2 */
+    { 0x4334, 5, 0x18000838, &bcm4334_desc },
 };
 
 /* --- frame queues ---------------------------------------------------------- */
@@ -248,10 +261,10 @@ static uint32_t bcm_read_register(BCM43xxUSBState *s, uint32_t addr)
 {
     uint32_t at = addr - BCM_OTP_BASE - BCM_OTP_CIS;
 
-    if (addr == BCM_OTP_START) {
+    if (addr == s->chip->otp_start) {
         return BCM_OTP_CIS << BCM_OTP_SHIFT;
     }
-    if (addr == BCM_OTP_END) {
+    if (addr == s->chip->otp_start + 2) {
         return (BCM_OTP_CIS + BCM_OTP_SIZE) << BCM_OTP_SHIFT;
     }
     return at < BCM_OTP_SIZE ? lduw_le_p(&s->dongle->registers[CIS_COMMON_OFFSET + at]) : 0;
@@ -264,8 +277,8 @@ static int bcm_boot_request(BCM43xxUSBState *s, int request, uint32_t addr, uint
 
     switch (request) {
     case DL_GETVER:
-        stl_le_p(data, s->running ? BCM_POSTBOOT_CHIP : 0x4330);
-        stl_le_p(data + 4, s->running ? BCM_POSTBOOT_REV : 4);      /* rev 4 is the B2 */
+        stl_le_p(data, s->running ? BCM_POSTBOOT_CHIP : s->chip->id);
+        stl_le_p(data + 4, s->running ? BCM_POSTBOOT_REV : s->chip->rev);
         return 8;
     case DL_START:
         s->image_len = s->received = 0;
@@ -413,6 +426,16 @@ static void bcm_realize(USBDevice *dev, Error **errp)
         error_setg(errp, "bcm43xx-usb needs its dongle");
         return;
     }
+    for (int i = 0; i < ARRAY_SIZE(bcm_chips); i++) {
+        if (bcm_chips[i].id == s->dongle->chip.prodid) {
+            s->chip = &bcm_chips[i];
+        }
+    }
+    if (!s->chip) {
+        error_setg(errp, "bcm43xx-usb has no chip 0x%x", s->dongle->chip.prodid);
+        return;
+    }
+    dev->usb_desc = s->chip->desc;
     dev->auto_attach = 0;               /* the host's HOST_READY connects it */
     usb_desc_init(dev);
     s->intr = usb_ep_get(dev, USB_TOKEN_IN, EP_INTR);
@@ -486,8 +509,7 @@ static void bcm_class_init(ObjectClass *klass, const void *data)
     USBDeviceClass *uc = USB_DEVICE_CLASS(klass);
 
     uc->realize = bcm_realize;
-    uc->product_desc = "Broadcom BCM4330 on HSIC";
-    uc->usb_desc = &bcm4330_desc;
+    uc->product_desc = "Broadcom Wi-Fi on HSIC";
     uc->handle_attach = usb_desc_attach;
     uc->handle_control = bcm_handle_control;
     uc->handle_data = bcm_handle_data;

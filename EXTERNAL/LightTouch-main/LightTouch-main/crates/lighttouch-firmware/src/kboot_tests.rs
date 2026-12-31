@@ -280,6 +280,41 @@ fn n18_board() {
     assert_eq!(dt.value("", "model-number").unwrap()[..5], *b"MC008");
 }
 
+/// What the iPod touch 5's iBoot changes in its tree: the Lightning dock, by way of the TriStar.
+#[test]
+fn lightning_dock() {
+    let word4 = |v: u32| v.to_le_bytes().to_vec();
+    let tristar = |ignored: bool| {
+        let mut props = vec![("name", n("tristar")), ("AAPL,phandle", word4(0x28))];
+        if ignored {
+            props.push(("AAPL,ignore", vec![]));
+        }
+        node(&props, &[])
+    };
+    let tree = |ignored: bool| {
+        let arm_io = [
+            node(&[("name", n("i2c0"))], &[tristar(ignored)]),
+            node(&[("name", n("uart1"))], &[node(&[("name", n("iap")), ("function-dock_parent", z(8))], &[])]),
+        ];
+        let top = [
+            node(&[("name", n("dock")), ("compatible", z(32)), ("interrupts", z(4)), ("function-acc_detect", z(12))], &[]),
+            node(&[("name", n("charger")), ("function-usb_dmonitor", [word4(0x2e), b"DMON".to_vec()].concat())], &[]),
+        ];
+        DeviceTree::new(&device_tree(&arm_io, &top)).unwrap()
+    };
+    let mut dt = tree(true);
+    fill_lightning_dock(&mut dt).unwrap();
+    assert!(!dt.has("arm-io/i2c0/tristar", "AAPL,ignore") && dt.has("arm-io/i2c0/tristar", "~APL,ignore"));
+    assert_eq!(dt.value("dock", "compatible").unwrap()[..10], *b"dock,9pin\0");
+    assert_eq!(dt.value("arm-io/uart1/iap", "name").unwrap(), b"off\0");
+    assert!(!dt.has("dock", "interrupts") && !dt.has("dock", "function-acc_detect"));
+    assert_eq!(dt.value("charger", "function-usb_dmonitor").unwrap(), [word4(0x28), b"DMON".to_vec()].concat());
+    // the iPad mini's tree already says so: nothing to change
+    let mut mini = tree(false);
+    fill_lightning_dock(&mut mini).unwrap();
+    assert!(mini.has("dock", "interrupts"));
+}
+
 #[test]
 fn selfcheck() {
     let blob = device_tree(&[], &[]);

@@ -351,6 +351,22 @@ impl Board {
         Board { board_id: 0x06, platform_name: "s5l8942x", chip_id: 0x8942, ..Board::k93() }
     }
 
+    /// iPod touch 5: -M iPod-Touch-5G, model MGG82, its Wi-Fi behind the USB host as the 4S's.
+    pub fn n78() -> Board {
+        Board {
+            platform_name: "s5l8942x",
+            chip_id: 0x8942,
+            wifi_node: "usb-ehci/wlan",
+            dot_pitch: Some(326),
+            ..Board::a5(Board::base(640, 1136, 0, 2, 0x00, "MGG82"))
+        }
+    }
+
+    /// iPad mini with Wi-Fi: -M iPad-mini, model MD528, the iPad 2's screen on a smaller panel.
+    pub fn p105() -> Board {
+        Board { board_id: 0x0a, wifi_node: "usb-ehci/wlan", dot_pitch: Some(163), model_number: "MD528", ..Board::k93a() }
+    }
+
     /// The A5s (S5L8940X, S5L8942X): their own clocks, the NAND a PPN store, the NVRAM on it, no NOR.
     pub fn is_a5(&self) -> bool {
         matches!(self.platform_name, "s5l8940x" | "s5l8942x")
@@ -362,6 +378,8 @@ impl Board {
             "n94ap" => Board::n94(),
             "k93ap" => Board::k93(),
             "k93aap" => Board::k93a(),
+            "n78ap" => Board::n78(),
+            "p105ap" => Board::p105(),
             "n81ap" => Board::n81(),
             "n90ap" => Board::n90(),
             "n88ap" => Board::n88(),
@@ -637,6 +655,42 @@ pub struct Extra {
     pub hide: Vec<&'static str>,
 }
 
+/// The iPod touch 5's tree describes a prototype with the 30-pin connector; its iBoot turns that into the Lightning one the
+/// product has (n78 10B329, 0x9ff21082). It hides a property by a "~" over its name's first letter. Left out, iOS 6 finds
+/// its USB by other ways, and 8.x panics as the headset's driver finds no dock.
+fn fill_lightning_dock(dt: &mut DeviceTree) -> Result<()> {
+    let tristar = "arm-io/i2c0/tristar";
+    if !dt.has(tristar, "AAPL,ignore") {
+        return Ok(());
+    }
+    for (node, prop) in [
+        (tristar, "AAPL,ignore"),
+        ("arm-io/uart2", "AAPL,ignore"),
+        ("arm-io/uart1/iap", "function-dock_parent"),
+        ("arm-io/otgphyctrl", "function-dmon_voltage"),
+        ("dock", "function-read_acc"),
+        ("dock", "function-acc_detect"),
+        ("dock", "interrupt-parent"),
+        ("dock", "interrupts"),
+    ] {
+        if dt.has(node, prop) {
+            dt.rename(node, prop, &format!("~{}", &prop[1..]))?;
+        }
+    }
+    dt.set("dock", "compatible", Value::Str("dock,9pin".into()))?;
+    if dt.has("arm-io/uart1/iap", "name") {
+        // The console's port is no accessory port: under its own name a driver takes it, and panics without the parent
+        // hidden above. (iBoot copies "debug-console" there, past the slot's four bytes.)
+        dt.set("arm-io/uart1/iap", "name", Value::Str("off".into()))?;
+    }
+    // the charger watches the USB data lines through the TriStar: the function's first word is whom it asks
+    if let (Some(phandle), Some(mut function)) = (dt.value(tristar, "AAPL,phandle"), dt.value("charger", "function-usb_dmonitor")) {
+        function[..4].copy_from_slice(&phandle[..4]);
+        dt.set("charger", "function-usb_dmonitor", Value::Bytes(function))?;
+    }
+    Ok(())
+}
+
 fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &UnitIdentity, iboot: &str, root_matching: &str,
            extra: &Extra) -> Result<()> {
     let board = Board::of(dt);
@@ -712,6 +766,7 @@ fn fill_dt(dt: &mut DeviceTree, memory_map: &[(String, u32, u32)], identity: &Un
     }
     if board.is_a5() {
         fill_a5_cpu_states(dt)?;
+        fill_lightning_dock(dt)?;
         // The motion sensors' factory calibration, which iBoot copies from syscfg into the zeroed slots: kboot has no
         // syscfg, so a nominal part's identity matrix (9 words of 16.16). With zeros 6.x's AppleLIS331DLH fails its
         // start and AppleAP3GDL finds its matrix singular.

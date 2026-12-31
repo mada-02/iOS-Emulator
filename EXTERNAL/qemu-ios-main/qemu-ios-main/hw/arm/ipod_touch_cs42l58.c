@@ -2,6 +2,7 @@
 #include "migration/vmstate.h"
 #include "hw/core/qdev-properties.h"
 #include "hw/arm/ipod_touch_cs42l58.h"
+#include "hw/ssi/ssi.h"
 #include "trace.h"
 #include "hw/trace-printf.h"
 #include <math.h>
@@ -364,12 +365,136 @@ static const TypeInfo cs42l63_info = {
     .instance_init = cs42l63_init,
 };
 
+/*
+ * CS42L81 (n78 10B329, AppleCS42L81Audio): the registers of its predecessors in 256 pages of 128, over SPI. A transfer is
+ * 0x6c (write) or 0x6d (read), the page, the register with bit 7 to count up, the data's length less one, then the data
+ * (0x805b7590). The chip select isn't modeled, so the length ends a transfer.
+ */
+#define CS42L81_READ        0x6d
+#define CS42L81_WRITE       0x6c
+#define CS42L81_HEADER      4
+#define CS42L81_REGS        0x8000
+#define CS42L81_REG_STATUS  0x2f        /* bit 7: power-down done, which the driver waits for (0x805d6838) */
+#define CS42L81_PDN_DONE    0x80
+
+OBJECT_DECLARE_SIMPLE_TYPE(CS42L81State, CS42L81)
+
+struct CS42L81State {
+    SSIPeripheral parent_obj;
+    uint8_t regs[CS42L81_REGS];
+    uint8_t header[CS42L81_HEADER];
+    uint32_t at;                        /* bytes of the transfer so far */
+};
+
+static uint32_t cs42l81_transfer(SSIPeripheral *dev, uint32_t value)
+{
+    CS42L81State *s = CS42L81(dev);
+    uint32_t n = s->at++, reg;
+    uint8_t out = 0;
+
+    if (n < CS42L81_HEADER) {
+        s->header[n] = value;
+        if (n == 0 && value != CS42L81_READ && value != CS42L81_WRITE) {
+            s->at = 0;                  /* not a transfer's start */
+        }
+        return 0;
+    }
+    n -= CS42L81_HEADER;
+    reg = (s->header[1] << 7 | (s->header[2] & 0x7f)) + (s->header[2] & 0x80 ? n : 0);
+    reg %= CS42L81_REGS;
+    if (s->header[0] == CS42L81_READ) {
+        out = s->regs[reg] | (reg == CS42L81_REG_STATUS ? CS42L81_PDN_DONE : 0);
+    } else {
+        s->regs[reg] = value;
+    }
+    if (codec_trace()) {
+        TRACE_PRINTF(trace_cs42l58_log, "CS42L81 %c %02x%02x <> %02x\n", s->header[0] == CS42L81_READ ? 'R' : 'W',
+                     s->header[1], (unsigned)(reg & 0x7f), s->header[0] == CS42L81_READ ? out : (uint8_t)value);
+    }
+    if (n == s->header[3]) {
+        s->at = 0;
+    }
+    return out;
+}
+
+static void cs42l81_reset(DeviceState *dev)
+{
+    CS42L81State *s = CS42L81(dev);
+
+    memset(s->regs, 0, sizeof(s->regs));
+    s->regs[1] = 0x42;                  /* the id the driver checks (0x805d586c), and the revision */
+    s->regs[2] = 0xa8;
+    s->regs[3] = 0x10;
+    s->at = 0;
+}
+
+static const VMStateDescription vmstate_cs42l81 = {
+    .name = TYPE_CS42L81,
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .fields = (const VMStateField[]) {
+        VMSTATE_SSI_PERIPHERAL(parent_obj, CS42L81State),
+        VMSTATE_UINT8_ARRAY(regs, CS42L81State, CS42L81_REGS),
+        VMSTATE_UINT8_ARRAY(header, CS42L81State, CS42L81_HEADER),
+        VMSTATE_UINT32(at, CS42L81State),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
+static void cs42l81_realize(SSIPeripheral *dev, Error **errp)
+{
+}
+
+static void cs42l81_class_init(ObjectClass *klass, const void *data)
+{
+    DeviceClass *dc = DEVICE_CLASS(klass);
+    SSIPeripheralClass *k = SSI_PERIPHERAL_CLASS(klass);
+
+    k->realize = cs42l81_realize;
+    k->transfer = cs42l81_transfer;
+    k->cs_polarity = SSI_CS_NONE;
+    dc->vmsd = &vmstate_cs42l81;
+    device_class_set_legacy_reset(dc, cs42l81_reset);
+}
+
+static const TypeInfo cs42l81_info = {
+    .name          = TYPE_CS42L81,
+    .parent        = TYPE_SSI_PERIPHERAL,
+    .instance_size = sizeof(CS42L81State),
+    .class_init    = cs42l81_class_init,
+};
+
+/* CS35L19: its driver (n78 10B329, 0x80869746) wants the id 0x35a19x in registers 1 to 3. */
+static void cs35l19_reset(DeviceState *dev)
+{
+    CS42L58State *s = CS42L58(dev);
+
+    cs42l58_reset(dev);
+    s->regs[1] = 0x35;
+    s->regs[2] = 0xa1;
+    s->regs[3] = 0x90;
+    s->regs[5] = 0xb1;                  /* the revision: a0 and b0 get workarounds */
+}
+
+static void cs35l19_class_init(ObjectClass *klass, const void *data)
+{
+    device_class_set_legacy_reset(DEVICE_CLASS(klass), cs35l19_reset);
+}
+
+static const TypeInfo cs35l19_info = {
+    .name          = TYPE_CS35L19,
+    .parent        = TYPE_CS42L58,
+    .class_init    = cs35l19_class_init,
+};
+
 static void cs42l58_register_types(void)
 {
+    type_register_static(&cs42l81_info);
     type_register_static(&cs42l58_info);
     type_register_static(&cs42l59_info);
     type_register_static(&cs42l61_info);
     type_register_static(&cs42l63_info);
+    type_register_static(&cs35l19_info);
 }
 
 type_init(cs42l58_register_types)
