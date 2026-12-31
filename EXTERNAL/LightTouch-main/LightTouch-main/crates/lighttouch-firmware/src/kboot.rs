@@ -367,6 +367,25 @@ impl Board {
         Board { board_id: 0x0a, wifi_node: "usb-ehci/wlan", dot_pitch: Some(163), model_number: "MD528", ..Board::k93a() }
     }
 
+    /// iPad 2 with a modem (GSM, CDMA): -M iPad-2-GSM and iPad-2-CDMA. As on the 4S, the modem's nodes stay matched and
+    /// nothing answers.
+    pub fn k94() -> Board {
+        Board { board_id: 0x06, radio: true, model_number: "MC773", ..Board::k93() }
+    }
+
+    pub fn k95() -> Board {
+        Board { board_id: 0x02, radio: true, model_number: "MC755", ..Board::k93() }
+    }
+
+    /// iPad mini with a modem: -M iPad-mini-GSM and iPad-mini-CDMA.
+    pub fn p106() -> Board {
+        Board { board_id: 0x0c, radio: true, model_number: "MD534", ..Board::p105() }
+    }
+
+    pub fn p107() -> Board {
+        Board { board_id: 0x0e, radio: true, model_number: "MD540", ..Board::p105() }
+    }
+
     /// The A5s (S5L8940X, S5L8942X): their own clocks, the NAND a PPN store, the NVRAM on it, no NOR.
     pub fn is_a5(&self) -> bool {
         matches!(self.platform_name, "s5l8940x" | "s5l8942x")
@@ -380,6 +399,10 @@ impl Board {
             "k93aap" => Board::k93a(),
             "n78ap" => Board::n78(),
             "p105ap" => Board::p105(),
+            "k94ap" => Board::k94(),
+            "k95ap" => Board::k95(),
+            "p106ap" => Board::p106(),
+            "p107ap" => Board::p107(),
             "n81ap" => Board::n81(),
             "n90ap" => Board::n90(),
             "n88ap" => Board::n88(),

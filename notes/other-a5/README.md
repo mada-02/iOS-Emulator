@@ -1,7 +1,7 @@
 # The other A5 devices: what each one needs
 
 The iPhone 4S works (`../iphone-4s/README.md`: read it first, its test scripts and lessons apply here too), and so do both iPad 2 Wi-Fis (2011 and
-2012), the iPod touch 5 and the iPad mini Wi-Fi, on 6.1.3 to 9.3.5. This is what was learnt from them, and the plan for the rest. The facts come from Apple's own device trees (iOS 6.1.3, build
+2012), the iPod touch 5, the iPad mini Wi-Fi and the iPad 2s and iPad minis with a modem, on 6.1.3 to 9.3.x. This is what was learnt from them. The facts come from Apple's own device trees (iOS 6.1.3, build
 10B329, the same for every board), compared with the 4S's on 2026-12-29. What is a guess says so.
 
 ## The iPad 2 Wi-Fi on 6.1.3
@@ -14,7 +14,45 @@ Jailbroken it has all the 4S has on 6.1.3: Cydia, Substrate loaded in SpringBoar
 **After `build.sh install`, rebuild the app too.** An exe older than the catalog used to close when a board it didn't know was picked; `Catalog()` now
 leaves such boards out (`KnownBoard`), checked with a made-up board in the catalog.
 
-## Where it was left (2026-12-30, fourth session)
+## Where it was left (2026-12-31, fifth and sixth sessions): the modem models, released
+
+**All four modem models work on stock iOS** (iPad2,2 k94ap, iPad2,3 k95ap, iPad2,6 p106ap, iPad2,7 p107ap), on 6.1.3, 7.1.2, 8.4.1 and their last 9.3.x. Each prepares, unlocks, takes touch,
+opens a web page over Wi-Fi, turns, answers USB (`info`, files), runs its services, shuts down cleanly and starts again. A silent modem is enough: iOS says "Searching..." and reports `BBNotReady`.
+**Jailbroken**, on 6.1.3 and their last 9.3.x, all four have Cydia, a writable root volume and AFC2, and Substrate on 6.1.3 (Cydia itself wasn't opened, and no `.deb` or app installed; 7.1.2 and 8.4.1 weren't tried jailbroken).
+They are released (`experimental`), with a new engine: **older save states don't load.**
+
+**What was done:**
+- **Engine:** a row and a machine type per board (`-M iPad-2-GSM`, `iPad-2-CDMA`, `iPad-mini-GSM`, `iPad-mini-CDMA`). The siblings' shared parts are macros now (`IPAD2_PARTS`, `IPAD_MINI_PARTS`). `modem_ready` is the
+  pin of a modem on the USB host that must rest low (it was the 4S's 0x201 on every board), `silent_uarts` the UARTs with nothing on them (modem, GPS, debug).
+- **Product IDs** from each board's iBoot (`a5fw.py iboot`, new), and they stand next to the iPad mini's in 8.4.1's shared cache.
+- **firmwarekit, the app, the catalog:** the boards everywhere "What a new board takes in the code" lists. iPad2,2 and 2,3 have the older FTL (8 KiB pages), as the iPad2,1.
+- **`pad.py`** types later: on a busy new device Safari selects its address late, and text typed before that was lost.
+
+**A kernel panic found on the way, in released code too:** `CDMA 23 should be stopped: 00000018`, once, on iPad2,7 with 9.3.6. Channel 23 is `mca0`, the speaker of the iPod touch 5 and every iPad mini. If one core halts the
+channel just as the other takes its interrupt, iOS 7 and later insist that the channel reads "stopped" (state 2 in bits 16-17). A reset left 0 in the model, which on the chip means "never reset" (iOS 5's
+start code says so). `ST_STOPPED` in `s5l8930_cdma.c` fixes it, on the A5s only. It comes from reading the drivers: the panic wasn't provoked on purpose, but 4 boots of 9.3.x on iPad minis since (2,7 twice, 2,6, 2,5) had none.
+
+**The first starts of 9.3.x are slow, and that isn't a hang.** Jailbroken, both minis still showed the progress bar 5 minutes into their first boot. The guest tools answer once, early, then "aren't answering yet" until the
+home screen is there. A boot that is ended during the progress bar does that work again the next time: iPad2,6 needed three. From then on all four are at the home screen within 220 s. The stock iPad2,6 that once came up very late, without a panic, fits this.
+Until `com.saurik.Cydia.Startup` is done (`launchctl list` shows it without a PID), USB can answer "MUX error" or "Saving pair record failed", and `dpkg` lists too few packages.
+
+**What the released engine was tested with** (`app70`/`res70`, the same files): all four modem models jailbroken (above) and stock on 9.3.6 (iPad2,6 and 2,7), the Wi-Fi mini on 7.1.2, 8.4.1 and 9.3.5, 6.1.3 on iPad2,1 and the
+iPod touch 5, and the 4S on 5.1.1, 6.1.3 and 9.3.6. The other stock combinations ran on `app69`, the same engine without `ST_STOPPED`. The iPad 1 on 4.2.1 and the iPhone 4 on 7.1.2 start and shut down too. One of the 4S's three 9.3.6 runs didn't halt in time: its guest tools had stopped answering, without a panic, while the PC was also building the app. The same run again was fine.
+
+**Small things, none of them the modem's:**
+- `device.lock.json` records a UDID that iOS doesn't report: the A5s hash the chip's ID in (serial + ECID in decimal + Wi-Fi MAC + Bluetooth MAC). Nothing uses the recorded one.
+- iOS 9 asks "Trust This Computer?" at boots after the first too, though the pairing is kept. It covers the home screen during `pad.py`. The first contact can fail with "SSL error"; the Wi-Fi mini does the same.
+- `CommCenter` takes 20 s to be killed at shutdown, as on the 4S. On the iPad2,2 `locationd` looks for the modem every 2 s (`/dev/dlci.spi-baseband.cl1`).
+- Safari's first opening on 8.4.1 and 9.3.x shows its bookmarks and misses the test's tap: run `pad.py` a second time.
+
+**Testing on this PC:** memory decides. An emulator takes 1.8 GB, and with Chrome and Visual Studio open a second one left 1.5 to 2.7 GB; a preparation beside a 9.3.6 device left 0.9 GB, and Claude Code killed a
+background run for it. `a5-work\lanes.ps1 -LaneA "pad:333:125,pad:323:125" -LaneB "first:353:300" -Picture NAME` runs two lanes and starts a device only when 3.6 GB are free (`pad`, `first`, `prep` and `jb` steps; the app and
+resources it uses are named in `lane.ps1`). A first boot of 9.3.6 alone needs 300 s.
+
+Test devices of these sessions: 320, 330, 340, 350 (6.1.3), 323, 333, 343, 353 (the last 9.3.x), jailbroken 325, 335, 345, 355 (6.1.3) and 329, 339, 349, 359 (the last 9.3.x). 320's and 340's `home` snapshots have a stale page in Safari. The 7.1.2 and 8.4.1 ones were deleted
+for room after passing; all 16 firmwares are in `ipsw\`. 21 GB are free: a prepared device takes about 4.5 GB.
+
+## Where the fourth session left it (2026-12-30)
 
 **The iPod touch 5 (iPod5,1) and iPad mini Wi-Fi (iPad2,5) are released** (`experimental`), with pictures of their own. On 6.1.3, 7.1.2, 8.4.1 and 9.3.5 both prepare, reach the
 home screen, take touch, open a web page over Wi-Fi, turn, answer USB (`info`, files), run their services and shut down cleanly.
@@ -38,7 +76,7 @@ Three things found on the way were not the new boards' own, and are fixed for ev
 - 7.1.2's Wi-Fi drops one early scan after 20 s (`BCMWLAN Scan Timeout`), on the 4S too. The network stays connected.
 - Not checked: sound beyond the lock and unlock clicks (recorded on 6.1.3 on both), installing an app, long sleeps.
 
-**Next:** the modem models. Start at section 4 below ("The modem models"): what differs, and the steps in order.
+The modem models came next: see above.
 
 ## Where the iPad 2 was left (2026-12-30, third session)
 
@@ -109,7 +147,7 @@ Both came up with the S5L8942 of the 2012 iPad 2, so what was missing was all bo
 Test devices, iPad2,1: 210 (6.1.3), 211 (6.1.3 jailbroken), 271 (7.1.2), 272 (7.1.2 jailbroken), 284 (8.4.1), 285 (8.4.1 jailbroken), 293 (9.3.5), 294 (9.3.5 jailbroken). iPad2,4: 240, 247, 248, 249 (6.1.3, 7.1.2, 8.4.1, 9.3.5).
 241, 278 and 286 are clones of 240, 271 and 284 for side-by-side runs (their `base` is a junction to it) and can go. 620 is the 4S on 6.1.3. `app40` is the engine with `dbg.py`'s stalls.
 iPod5,1: 300 to 303 (6.1.3, 7.1.2, 8.4.1, 9.3.5), jailbroken 305, 307, 308, 309. iPad2,5: 310 to 313, jailbroken 315, 317, 318, 319. 148 is the iPad 1 on 4.2.1, for the oldest way iOS maps surfaces.
-`app68`/`res68` is the released engine. A snapshot only loads in the app that saved it; `go.py`'s `save:NAME` makes one, and `pad.py DEVICE app68 boot=92` needs none.
+`app70`/`res70` is the released engine. A snapshot only loads in the app that saved it; `go.py`'s `save:NAME` makes one, and `pad.py DEVICE app68 boot=92` needs none.
 
 ## The devices
 
@@ -117,12 +155,12 @@ iPod5,1: 300 to 303 (6.1.3, 7.1.2, 8.4.1, 9.3.5), jailbroken 305, 307, 308, 309.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | iPhone 4S (done) | n94ap | S5L8940 | 640x960 | 5.0 to 9.3.6 | USB, BCM4330 | D1881 | |
 | **iPad2,1** iPad 2 Wi-Fi (6.1.3 to 9.3.5) | k93ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | **SDIO** | D1946 | |
-| iPad2,2 iPad 2 GSM | k94ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | SDIO | D1946 | modem, GPS |
-| iPad2,3 iPad 2 CDMA | k95ap | S5L8940 | 1024x768 | 4.3 to 9.3.6 | SDIO | D1946 | modem, GPS |
+| iPad2,2 iPad 2 GSM (6.1.3 to 9.3.x) | k94ap | S5L8940 | 1024x768 | 4.3 to 9.3.5 | SDIO | D1946 | modem, GPS |
+| iPad2,3 iPad 2 CDMA (6.1.3 to 9.3.x) | k95ap | S5L8940 | 1024x768 | 4.3 to 9.3.6 | SDIO | D1946 | modem, GPS |
 | **iPad2,4** iPad 2 (2012; 6.1.3 to 9.3.5) | k93aap | **S5L8942** | 1024x768 | 5.1 to 9.3.5 | SDIO | D1946 | |
 | **iPod5,1** iPod touch 5 (6.1.3 to 9.3.5) | n78ap | S5L8942 | 640x1136 | 6.0 to 9.3.5 | USB, BCM4334 | D1881 | CS42L81 audio |
 | **iPad2,5** iPad mini Wi-Fi (6.1.3 to 9.3.5) | p105ap | S5L8942 | 1024x768 | 6.0 to 9.3.5 | USB, BCM4334 | D1946 | CS42L81 audio |
-| iPad2,6, iPad2,7 iPad mini | p106ap, p107ap | S5L8942 | 1024x768 | 6.0.1 to 9.3.6 | USB, BCM4334 | D1946 | modem |
+| iPad2,6, iPad2,7 iPad mini (6.1.3 to 9.3.x) | p106ap, p107ap | S5L8942 | 1024x768 | 6.0.1 to 9.3.6 | USB, BCM4334 | D1946 | modem |
 
 The screens are the products' published ones (iBoot fills them in, so the device trees don't say), and the BCM4334 is from the
 kernel's own list of modules (`N41/N78/P10x Heineken`). The Apple TV 3 (S5L8942 and S5L8947) is an A5 too, but has no touch screen; leave it out.
@@ -167,7 +205,7 @@ Done: see "What the iPod touch 5 and iPad mini taught".
 
 ### 4. The modem models (k94ap, k95ap, p106ap, p107ap)
 
-**Not started; this is the next work.** Each is its Wi-Fi sibling with another board ID, product ID and a modem that doesn't answer. What their 6.1.3 trees have and the sibling's lacks
+**Done: see the top.** The plan it was made from follows; its guesses held. Each is its Wi-Fi sibling with another board ID, product ID and a modem that doesn't answer. What their 6.1.3 trees have and the sibling's lacks
 (`cmpdt.py`, 2026-12-31; everything else that differs is only a renumbered GPIO phandle):
 
 | Device | Sibling | Board ID | Modem | Also new |
@@ -218,6 +256,7 @@ running. Then the 4S again, since the code is shared.
 ```
 a5fw.py keys iPad2,1                    which versions have every key
 a5fw.py entry iPad2,1 11D257            a catalog entry, from api.ipsw.me and The Apple Wiki
+a5fw.py iboot 10B329 iPad2,6            its iBoot, decrypted, which holds the board's product ID
 a5fw.py dt 10B329 iPad2,1 iPod5,1       their device trees into a5-work\dec\<product>-<build>.dt.bin (the eight 10B329 ones are there)
 cmpdt.py REFERENCE OTHER...             what differs from the 4S's tree (dec\10B329\DeviceTree.bin)
 dt.py TREE [NODE]                       a whole tree, or one node, as text

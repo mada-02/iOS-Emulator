@@ -126,8 +126,9 @@ These devices have Apple's A5 chip, and they're marked **Experimental**. On the 
 5.1.1, 6.1.3, 7.0, 7.1.2, 8.4.1 and 9.3.6 have been checked to start, and save states work. Internet works on
 all of them but 7.0, where it's untried. The other versions are listed but untried. Jailbreaking is checked on
 6.1.3, 7.1.2, 8.4.1 and 9.3.6, without Substrate (so no tweaks) from iOS 7 on. iOS 9.3.6 is slow, and its first
-starts take several minutes each. The iPad 2 (Wi-Fi, 2011 and 2012), iPod touch 5 and iPad mini (Wi-Fi) have
-6.1.3, 7.1.2, 8.4.1 and 9.3.5, all checked.
+starts take several minutes each. The iPad 2, iPod touch 5 and iPad mini have 6.1.3, 7.1.2, 8.4.1 and 9.3.5
+(9.3.6 on the iPad 2 CDMA and both iPad minis with a modem), all checked. The iPads come in their Wi-Fi, GSM and CDMA
+models. Phone networks aren't emulated, so the last two say "Searching..." and use Wi-Fi.
 The details are in [notes/iphone-4s](notes/iphone-4s/README.md) and [notes/other-a5](notes/other-a5/README.md).
 
 ## Building and running

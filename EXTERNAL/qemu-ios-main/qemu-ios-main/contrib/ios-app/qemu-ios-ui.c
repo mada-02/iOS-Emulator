@@ -1038,6 +1038,10 @@ static const QemuIosDeviceInfo ios_devices[] = {
     { "iPad-2-2012",   "k93aap", 1024, 768, 1, 1, false, true,  true,  false, A4_PANEL },
     { "iPod-Touch-5G", "n78ap",  640, 1136, 2, 0, false, true,  false, false, A4_PANEL },
     { "iPad-mini",     "p105ap", 1024, 768, 1, 1, false, true,  true,  false, A4_PANEL },
+    { "iPad-2-GSM",    "k94ap", 1024,  768, 1, 1, false, true,  true,  false, A4_PANEL },
+    { "iPad-2-CDMA",   "k95ap", 1024,  768, 1, 1, false, true,  true,  false, A4_PANEL },
+    { "iPad-mini-GSM", "p106ap", 1024, 768, 1, 1, false, true,  true,  false, A4_PANEL },
+    { "iPad-mini-CDMA", "p107ap", 1024, 768, 1, 1, false, true, true,  false, A4_PANEL },
 };
 
 const QemuIosDeviceInfo *qemu_ios_device_info(const char *machine)

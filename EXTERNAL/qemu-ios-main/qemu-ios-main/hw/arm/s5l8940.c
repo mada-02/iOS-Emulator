@@ -1,7 +1,8 @@
 /*
  * The Apple S5L8940X ("A5") boards, two Cortex-A9s: iPhone 4S (N94AP, -M iPhone-4S), iPad 2 (K93AP, -M iPad-2)
  * and, on the S5L8942X, the 2012 iPad 2 (K93AAP, -M iPad-2-2012), iPod touch 5 (N78AP, -M iPod-Touch-5G) and iPad mini
- * (P105AP, -M iPad-mini).
+ * (P105AP, -M iPad-mini). The iPad 2s and iPad minis with a modem (K94AP and K95AP, -M iPad-2-GSM and -CDMA; P106AP and
+ * P107AP, -M iPad-mini-GSM and -CDMA) are their Wi-Fi siblings with nothing answering for the modem.
  * What differs per board is its S5L8940Board; the rest of the file is the SoC.
  *
  * The kernel is entered directly, with no boot ROM or iBoot. A peripheral
@@ -103,6 +104,8 @@ typedef struct S5L8940Board {
     bool wifi_on_usb;                    /* on the EHCI's port 3 (HSIC), else an SDIO card */
     uint8_t wifi_reset;                  /* on USB (DT usb-ehci/wlan): the PMU's GPIO that resets it, and the pins */
     uint16_t wifi_host_ready, wifi_device_ready;
+    uint16_t modem_ready;                /* DEVICE_READY of a modem on the USB host (DT hsic-baseband; 0: none there) */
+    uint8_t silent_uarts;                /* a bit for each UART with nothing on it, besides uart0, 1 and 3 */
 } S5L8940Board;
 
 static const S5L8940Board s5l8940_n94 = {
@@ -140,6 +143,7 @@ static const S5L8940Board s5l8940_n94 = {
     },
     .wifi_on_usb = true,
     .wifi_reset = 0xa, .wifi_host_ready = 0x507, .wifi_device_ready = 0x307,
+    .modem_ready = 0x201,
 };
 
 /* A BCM4329 C0: "K94 Second - 4329c0", the module all the iPad 2s share. */
@@ -152,31 +156,56 @@ static const S5L8940Board s5l8940_n94 = {
     .fw_version = "wl0: Oct 26 2012 00:32:16 version 4.221.122",   /* 10B329's 4329c0/second.bin */ \
 }
 
-/* The iPad 2 with Wi-Fi only. Its prox,ad7147a (i2c1 0x2c) isn't modeled: nothing answers, and its driver gives up. */
+/*
+ * The parts of the 2011 iPad 2s, which differ only in the modem. Their prox,ad7147a (i2c1 0x2c) isn't modeled: nothing
+ * answers, and its driver gives up.
+ */
+#define IPAD2_PARTS \
+    .i2c = {                                                                                        \
+        { 0, 0x3c, TYPE_S5L8940_D1946 },     /* pmu,d1946 */                                        \
+        { 0, 0x4a, TYPE_CS42L63 },                                                                  \
+        { 1, 0x0e, TYPE_S5L8930_AK8975 },                                                           \
+        { 2, 0x19, TYPE_LIS302DL },                                                                 \
+        { 2, 0x39, TYPE_S5L8930_TSL2581 },                                                          \
+        { 2, 0x68, TYPE_S5L8930_L3G4200D },                                                         \
+    },                                                                                              \
+    .accel_dt = "00010000ff0000000000ff00",                                                         \
+    .gyro_dt = "ff00000000ff000000000100",                                                          \
+    .compass_dt = "00010000ff00000000000100",                                                       \
+    .gyro_int = { 0x401, 0x201 },                                                                   \
+    .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */\
+    .mt_profile = &mt_profile_k93,                                                                  \
+    .touch_landscape = true,                                                                        \
+    .mt_atn = 0x205,                                                                                \
+    .volup = 0x701, .voldown = 0x703, .ringer = 0x602,                                              \
+    .gauge_mah = 6930,                                                                              \
+    .wifi = IPAD2_WIFI
+
 static const S5L8940Board s5l8940_k93 = {
     .desc = "iPad 2 Wi-Fi (K93AP, S5L8940X)",
     .board_id = 0x04,
     .product_id = { 0x83, 0x26, 0x39, 0x82, 0x0b, 0x5d, 0x5d, 0x92, 0xa6, 0x84,
                     0xbd, 0xc1, 0x5a, 0x97, 0x25, 0xc3, 0xe2, 0x9c, 0xc1, 0x3c },
-    .i2c = {
-        { 0, 0x3c, TYPE_S5L8940_D1946 },     /* pmu,d1946 */
-        { 0, 0x4a, TYPE_CS42L63 },
-        { 1, 0x0e, TYPE_S5L8930_AK8975 },
-        { 2, 0x19, TYPE_LIS302DL },
-        { 2, 0x39, TYPE_S5L8930_TSL2581 },
-        { 2, 0x68, TYPE_S5L8930_L3G4200D },
-    },
-    .accel_dt = "00010000ff0000000000ff00",
-    .gyro_dt = "ff00000000ff000000000100",
-    .compass_dt = "00010000ff00000000000100",
-    .gyro_int = { 0x401, 0x201 },
-    .pmu_gpio_levels = 1 << 0xe,             /* buttons/halleffect: high is no magnet, the cover open */
-    .mt_profile = &mt_profile_k93,
-    .touch_landscape = true,
-    .mt_atn = 0x205,
-    .volup = 0x701, .voldown = 0x703, .ringer = 0x602,
-    .gauge_mah = 6930,
-    .wifi = IPAD2_WIFI,
+    IPAD2_PARTS,
+};
+
+/* With a modem on spi2 and uart2, and a BCM4750 GPS on uart4. */
+static const S5L8940Board s5l8940_k94 = {
+    .desc = "iPad 2 GSM (K94AP, S5L8940X)",
+    .board_id = 0x06,
+    .product_id = { 0x58, 0x3c, 0xbc, 0xde, 0x7e, 0xf9, 0xb1, 0x98, 0x75, 0x93,
+                    0x16, 0x27, 0x1b, 0x8f, 0xb0, 0x57, 0x2d, 0xc8, 0x8e, 0xda },
+    IPAD2_PARTS,
+    .silent_uarts = 1 << 2 | 1 << 4,
+};
+
+static const S5L8940Board s5l8940_k95 = {
+    .desc = "iPad 2 CDMA (K95AP, S5L8940X)",
+    .board_id = 0x02,
+    .product_id = { 0xb4, 0x54, 0x0b, 0xea, 0x16, 0xad, 0xc7, 0x7e, 0x43, 0x8c,
+                    0x32, 0xeb, 0x1b, 0xa4, 0x2f, 0x18, 0x34, 0x45, 0xcf, 0x0e },
+    IPAD2_PARTS,
+    .silent_uarts = 1 << 2 | 1 << 4,
 };
 
 /*
@@ -245,39 +274,63 @@ static const S5L8940Board s5l8940_n78 = {
     .wifi_reset = 0xa, .wifi_host_ready = 0x100, .wifi_device_ready = 0x101,
 };
 
-/* The iPad mini with Wi-Fi only: the iPad 2's PMU and panel size, the iPod touch 5's other parts. */
+/* The parts of the iPad minis, which differ only in the modem: the iPad 2's PMU and panel size, the iPod touch 5's others. */
+#define IPAD_MINI_PARTS \
+    .i2c = {                                                                                        \
+        { 0, 0x3c, TYPE_S5L8940_D1946 },                                                            \
+        { 0, 0x1a, TYPE_TRISTAR },                                                                  \
+        { 0, 0x40, TYPE_CS35L19 },            /* an amplifier for each speaker */                   \
+        { 0, 0x41, TYPE_CS35L19 },                                                                  \
+        { 1, 0x0c, TYPE_S5L8930_AK8963 },                                                           \
+        { 2, 0x1d, TYPE_AP3DSH },                                                                   \
+        { 2, 0x39, TYPE_S5L8930_TSL2581 },                                                          \
+        { 2, 0x6a, TYPE_S5L8930_L3G4200D },                                                         \
+    },                                                                                              \
+    .accel_dt = "ff00000000ff00000000ff00",                                                         \
+    .gyro_dt = "00ff00000100000000000100",                                                          \
+    .compass_dt = "ff00000000ff000000000100",                                                       \
+    .accel_int = { 0x706, 0x400 },                                                                  \
+    .gyro_int = { 0x401, 0x705 },                                                                   \
+    .pmu_int = 0x203,                                                                               \
+    .tristar_int = 0xa06,                                                                           \
+    .pmu_gpio_levels = 1 << 0xc | 1 << 0xd,  /* two hall effect sensors for the cover */            \
+    .mt_profile = &mt_profile_p105,                                                                 \
+    .touch_landscape = true,                                                                        \
+    .mt_atn = 0x206,                                                                                \
+    .volup = 0x002, .voldown = 0x003, .ringer = 0x004,                                              \
+    .gauge_mah = 4440,                                                                              \
+    .cs42l81 = true,                                                                                \
+    .wifi = BCM4334_WIFI,                                                                           \
+    .wifi_on_usb = true,                                                                            \
+    .wifi_reset = 0x3, .wifi_host_ready = 0x602, .wifi_device_ready = 0x603
+
 static const S5L8940Board s5l8940_p105 = {
     .desc = "iPad mini Wi-Fi (P105AP, S5L8942X)",
     .board_id = 0x0a,
     .product_id = { 0x73, 0xcc, 0x85, 0x00, 0x6f, 0x23, 0xad, 0x68, 0x21, 0xeb,
                     0xe3, 0x50, 0x1c, 0x86, 0x5c, 0xad, 0x4c, 0x7d, 0x7c, 0x31 },
-    .i2c = {
-        { 0, 0x3c, TYPE_S5L8940_D1946 },
-        { 0, 0x1a, TYPE_TRISTAR },
-        { 0, 0x40, TYPE_CS35L19 },            /* an amplifier for each speaker */
-        { 0, 0x41, TYPE_CS35L19 },
-        { 1, 0x0c, TYPE_S5L8930_AK8963 },
-        { 2, 0x1d, TYPE_AP3DSH },
-        { 2, 0x39, TYPE_S5L8930_TSL2581 },
-        { 2, 0x6a, TYPE_S5L8930_L3G4200D },
-    },
-    .accel_dt = "ff00000000ff00000000ff00",
-    .gyro_dt = "00ff00000100000000000100",
-    .compass_dt = "ff00000000ff000000000100",
-    .accel_int = { 0x706, 0x400 },
-    .gyro_int = { 0x401, 0x705 },
-    .pmu_int = 0x203,
-    .tristar_int = 0xa06,
-    .pmu_gpio_levels = 1 << 0xc | 1 << 0xd,  /* two hall effect sensors for the cover */
-    .mt_profile = &mt_profile_p105,
-    .touch_landscape = true,
-    .mt_atn = 0x206,
-    .volup = 0x002, .voldown = 0x003, .ringer = 0x004,
-    .gauge_mah = 4440,
-    .cs42l81 = true,
-    .wifi = BCM4334_WIFI,
-    .wifi_on_usb = true,
-    .wifi_reset = 0x3, .wifi_host_ready = 0x602, .wifi_device_ready = 0x603,
+    IPAD_MINI_PARTS,
+};
+
+/* With a modem on the USB host, as the 4S's, and its debug port on uart4. */
+static const S5L8940Board s5l8940_p106 = {
+    .desc = "iPad mini GSM (P106AP, S5L8942X)",
+    .board_id = 0x0c,
+    .product_id = { 0x4a, 0xfb, 0x2c, 0xf1, 0x54, 0xfb, 0x86, 0xbe, 0x3f, 0x2d,
+                    0x69, 0x96, 0x8d, 0x15, 0x76, 0x07, 0x6a, 0x41, 0xfa, 0xb7 },
+    IPAD_MINI_PARTS,
+    .modem_ready = 0x300,
+    .silent_uarts = 1 << 4,
+};
+
+static const S5L8940Board s5l8940_p107 = {
+    .desc = "iPad mini CDMA (P107AP, S5L8942X)",
+    .board_id = 0x0e,
+    .product_id = { 0xb1, 0x56, 0x83, 0x69, 0xc1, 0x3d, 0x5a, 0xc1, 0xbd, 0xc6,
+                    0x69, 0xa2, 0x1d, 0xc8, 0x5d, 0xb7, 0x0c, 0x21, 0xab, 0xd3 },
+    IPAD_MINI_PARTS,
+    .modem_ready = 0x300,
+    .silent_uarts = 1 << 4,
 };
 
 #define TYPE_S5L8940_MACHINE "s5l8940-machine"
@@ -1100,12 +1153,13 @@ static void s5l8940_init(MachineState *machine)
     sysbus_mmio_map(sbd, 0, S5L8940_GPIO_BASE);
     sysbus_connect_irq(sbd, 0, s5l8940_irq(s, S5L8940_IRQ_GPIO));
     /*
-     * The HSIC radios' DEVICE_READY inputs rest low: there's no baseband (the 4S's DT usb-ehci/hsic-baseband
-     * function-device_ready 0x201), and the Wi-Fi chip raises its own once it's up.
+     * The HSIC radios' DEVICE_READY inputs rest low: no modem answers, and the Wi-Fi chip raises its own once it's up.
      */
     if (s->board->wifi_on_usb) {
-        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(0x201), false);
         s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(s->board->wifi_device_ready), false);
+    }
+    if (s->board->modem_ready) {
+        s5l8930_gpio_set_rest_level(dev, S5L8930_GPIO_PIN(s->board->modem_ready), false);
     }
     s5l8940_apply_ring_switch(s);
 
@@ -1435,10 +1489,11 @@ static void s5l8940_init(MachineState *machine)
      * (Bluetooth HCI) is silent: nothing is attached, as on the fork's A4
      * boards, but the block must exist, or AppleOnboardSerial's rx DMA path
      * reads zeros where it expects FIFO status and panics on its queue
-     * accounting (AppleSimpleUARTSync.cpp:2177) when BlueTool opens uart3.
+     * accounting (AppleSimpleUARTSync.cpp:2177) when BlueTool opens uart3. A modem's and a GPS's
+     * (silent_uarts) are the same.
      */
-    for (i = 0; i < 4; i++) {
-        if (i == 2) {
+    for (i = 0; i < 5; i++) {
+        if (!((1 << 0 | 1 << 1 | 1 << 3 | s->board->silent_uarts) & 1 << i)) {
             continue;
         }
         exynos4210_uart_create(S5L8940_UART_BASE(i), 256, i,
@@ -1712,6 +1767,26 @@ static const TypeInfo s5l8940_board_types[] = {
         .parent = TYPE_S5L8940_MACHINE,
         .class_init = s5l8940_board_class_init,
         .class_data = &s5l8940_p105,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-2-GSM"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_k94,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-2-CDMA"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_k95,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-mini-GSM"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_p106,
+    }, {
+        .name = MACHINE_TYPE_NAME("iPad-mini-CDMA"),
+        .parent = TYPE_S5L8940_MACHINE,
+        .class_init = s5l8940_board_class_init,
+        .class_data = &s5l8940_p107,
     },
 };
 

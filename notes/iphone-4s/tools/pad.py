@@ -19,7 +19,7 @@ shots = [os.path.join(work, "shots", "pad-%s-%s.png" % (device, n)) for n in "ab
 for s in shots:
     if os.path.exists(s): os.remove(s)
 asks = [{"cmd": "shell", "command": "/bin/launchctl list", "sh": False}, {"cmd": "info"}, {"cmd": "files.list", "path": "/"}]
-args = [os.path.join(work, app, "iOS-Emulator.exe"), "--run", device.ljust(32, "0"), "--seconds", str(58 + boot + slow), "--internet"]
+args = [os.path.join(work, app, "iOS-Emulator.exe"), "--run", device.ljust(32, "0"), "--seconds", str(60 + boot + slow), "--internet"]
 if boot:
     slide = [*panel(290, 960), *panel(540, 960)] if major < 7 else [*panel(60, 930), *panel(700, 930)]
     args += [*send(boot - 8, cmd="button", button=0, down=True), *send(boot - 7.8, cmd="button", button=0, down=False)]
@@ -30,11 +30,12 @@ if boot:
 else: args += ["--snapshot", snapshot]
 args += ["--shot", str(7 + boot), shots[0], *hold(*icon, 8 + boot)]
 boot += slow
-args += [*hold(300, 42, 14 + boot), *send(17 + boot, cmd="type", text="http://example.com/")]
+# the field needs a moment: on a busy new device it selects its text late, and what was typed before that is lost
+args += [*hold(300, 42, 14 + boot), *send(20 + boot, cmd="type", text="http://example.com/")]
 # Go stays grey until a key is pressed: "-", then Go
-for point, t in (((442, 990), 19.5), ((710, 861), 21.5)): args += hold(*point, t + boot)
-args += ["--shot", str(36 + boot), shots[1], *send(37 + boot, cmd="motion", x=9.8, y=0, z=0), "--shot", str(42 + boot), shots[2]]
-for i, ask in enumerate(asks): args += ["--request", str(43 + i + boot), json.dumps(ask)]
+for point, t in (((442, 990), 23), ((710, 861), 25)): args += hold(*point, t + boot)
+args += ["--shot", str(38 + boot), shots[1], *send(39 + boot, cmd="motion", x=9.8, y=0, z=0), "--shot", str(44 + boot), shots[2]]
+for i, ask in enumerate(asks): args += ["--request", str(45 + i + boot), json.dumps(ask)]
 run = subprocess.run(args, env=dict(os.environ, IOS_EMULATOR_DATA=os.path.join(work, "data")), capture_output=True, text=True, errors="replace", timeout=140 + boot)
 print(device, "exit", run.returncode)
 for reply in re.findall(r"^\{.*?^\}", run.stdout, re.S | re.M):

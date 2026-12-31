@@ -1,6 +1,6 @@
 //! A5Board: the iPhone 4S (n94ap, recipe "n94"), the iPad 2 (k93ap, "k93"; k93aap, "k93a"), the iPod touch 5 (n78ap, "n78")
-//! and the iPad mini (p105ap, "p105"), all experimental, on the engine's
-//! hw/arm/s5l8940.c. The machine and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu),
+//! and the iPad mini (p105ap, "p105"), with their modem models (k94ap, k95ap, p106ap and p107ap), all experimental, on the
+//! engine's hw/arm/s5l8940.c. The machine and the way it's installed come from iPhonEmu (https://github.com/kazin1898/iPhonEmu),
 //! which first booted the 4S.
 //!
 //! What differs from the A4 boards (k48_recipe):
@@ -71,11 +71,12 @@ impl A5Board {
         let e = &o.entry;
         let board = Hardware::parse(&e.board).ok_or_else(|| crate::unsupported!("unknown board {}", e.board))?;
         let recipe = e.recipe.clone().ok_or_else(|| crate::unsupported!("{}: no recipe", e.id))?;
+        let older_ftl = matches!(board, Hardware::K93 | Hardware::K94 | Hardware::K95);
         Ok(A5Board {
             kboot: kboot::Board::for_board(board.name()),
             board,
             // The first iPad 2s' kernels have the older FTL (their DTs' ppn-ftl-ver 1), whose disk has 8 KiB sectors
-            geometry: Geometry::for_storage(&recipe.storage, if board == Hardware::K93 { 8192 } else { 4096 })?,
+            geometry: Geometry::for_storage(&recipe.storage, if older_ftl { 8192 } else { 4096 })?,
             version: e.version.clone(),
             recipe,
             helper: None,
@@ -159,7 +160,7 @@ impl Board for A5Board {
         match self.board {
             Hardware::N94 => "iphone4s",
             Hardware::N78 => "ipod5",
-            Hardware::P105 => "ipadmini",
+            Hardware::P105 | Hardware::P106 | Hardware::P107 => "ipadmini",
             _ => "ipad2",
         }
         .into()

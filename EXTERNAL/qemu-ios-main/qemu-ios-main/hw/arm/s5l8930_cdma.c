@@ -82,6 +82,12 @@ OBJECT_DECLARE_SIMPLE_TYPE(S5L8930CDMAState, S5L8930_CDMA)
 #define CTRL_AES_CTX(ctrl)  (((ctrl) >> 8) & 0xFF)
 #define ST_RUNNING          (1u << 16)
 #define ST_HELD             (1u << 17)      /* a running channel parked by CTRL_HOLD */
+/*
+ * Without ST_RUNNING, the same bit says "stopped": what a reset leaves until the next go (0 is a channel never reset:
+ * iOS 5's start resets only then, 9B206 0x80897574). From 7.x on AppleCDMA insists on it when a channel's interrupt is
+ * taken while the other core halts it, "CDMA %d should be stopped" (p105 13G36 0x80c9ec2a): a speaker's kernel panic.
+ */
+#define ST_STOPPED          ST_HELD
 #define ST_ERROR            (1u << 18)
 #define ST_DONE             (1u << 19)
 #define ST_FLAG             (1u << 20)
@@ -949,6 +955,9 @@ static void cdma_write(void *opaque, hwaddr offset, uint64_t value,
              * stopped at and derefs the ring entry it computes from it. */
             cdma_paced_stop(s, ch);
             c->ctrl = c->settings = c->fifo = c->remain = c->error = 0;
+            if (s->version >= 3) {
+                c->ctrl = ST_STOPPED;       /* ponytail: the A5s only; the A4 boards were never seen to need it */
+            }
             c->in_seg = false;
             break;
         }
@@ -960,7 +969,9 @@ static void cdma_write(void *opaque, hwaddr offset, uint64_t value,
          * (bits 16-17) is no longer plain "running" (0x80509918 on 8C148a:
          * BTServer stopping uart3's RX). Unheld, the bit goes again.
          */
-        c->ctrl &= ~ST_HELD;
+        if (s->version < 3 || (c->ctrl & ST_RUNNING) || (v & CTRL_GO)) {
+            c->ctrl &= ~ST_HELD;
+        }
         if ((c->ctrl & CTRL_HOLD) && (c->ctrl & ST_RUNNING)) {
             c->ctrl |= ST_HELD;
         }

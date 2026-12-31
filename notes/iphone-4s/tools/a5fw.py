@@ -2,7 +2,8 @@
 a5fw.py keys PRODUCT...         which versions have every key a preparation needs, and what the others lack
 a5fw.py entry PRODUCT BUILD...  their entries for resources/firmware-catalog.json, on stdout (status untested)
 a5fw.py dt BUILD PRODUCT...     their decrypted device trees into a5-work/dec/<product>-<build>.dt.bin (dt.py, cmpdt.py). Only
-                                a few KB of each IPSW are downloaded."""
+                                a few KB of each IPSW are downloaded.
+a5fw.py iboot BUILD PRODUCT...  the same for their iBoots (.iboot.bin), which hold the board's product ID"""
 import json, os, re, struct, subprocess, sys, time, urllib.parse, urllib.request, zlib
 from concurrent.futures import ThreadPoolExecutor
 root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
@@ -41,24 +42,25 @@ def keys(product):
         (bad if lacks else good).append("%s/%s" % (version, build) + (" (%s)" % ", ".join(lacks) if lacks else ""))
     return "%s: %d complete: %s\n   lacking: %s" % (product, len(good), " ".join(sorted(good)), "; ".join(sorted(bad)))
 
-def device_tree(product, build):
+def image(product, build, name, kind):
+    """One image of an IPSW, decrypted, into dec/<product>-<build>.<kind>.bin: the DeviceTree or the iBoot."""
     url = next(f["url"] for f in json.load(get("https://api.ipsw.me/v4/device/%s?type=ipsw" % product))["firmwares"] if f["buildid"] == build)
-    text = key_pages(product)[build][1]; key, iv = field(text, "DeviceTreeKey"), field(text, "DeviceTreeIV")
+    text = key_pages(product)[build][1]; key, iv = field(text, name + "Key"), field(text, name + "IV")
     part = lambda at, size: get(url, (at, at + size - 1)).read()
     size = int(get(url, (0, 0)).headers["Content-Range"].split("/")[1]); tail = part(size - 65557, 65557)
     length, start = struct.unpack_from("<II", tail, tail.rfind(b"PK\5\6") + 12); names = part(start, length); o = 0
     while o < length:
         method, = struct.unpack_from("<H", names, o + 10); packed, _, n, x, c = struct.unpack_from("<IIHHH", names, o + 20)
-        at, = struct.unpack_from("<I", names, o + 42); name = names[o + 46:o + 46 + n]; o += 46 + n + x + c
-        if b"/DeviceTree." in name: break
-    else: raise RuntimeError("no device tree in the IPSW")
+        at, = struct.unpack_from("<I", names, o + 42); path = names[o + 46:o + 46 + n].decode(); o += 46 + n + x + c
+        if "/%s." % name in path: break
+    else: raise RuntimeError("no %s in the IPSW" % name)
     data = part(at + 30 + sum(struct.unpack_from("<HH", part(at, 30), 26)), packed); data = zlib.decompress(data, -15) if method == 8 else data
     o = 20   # an img3's tags follow its header
     while data[o:o + 4] != b"ATAD": o += struct.unpack_from("<I", data, o + 4)[0]
     body = data[o + 12:o + 12 + struct.unpack_from("<I", data, o + 8)[0]]; whole = len(body) & ~15
     plain = subprocess.run([openssl, "enc", "-d", "-aes-%d-cbc" % (len(key) * 4), "-K", key, "-iv", iv, "-nopad"], input=body[:whole], capture_output=True, check=True).stdout + body[whole:]
-    if b"compatible" not in plain: raise RuntimeError("decrypted to junk: wrong key?")
-    file = os.path.join(dec, "%s-%s.dt.bin" % (product, build)); open(file, "wb").write(plain); return file
+    if {"dt": b"compatible", "iboot": b"iBoot-"}[kind] not in plain: raise RuntimeError("decrypted to junk: wrong key?")
+    file = os.path.join(dec, "%s-%s.%s.bin" % (product, build, kind)); open(file, "wb").write(plain); return file
 
 def entry(product, build):
     device = json.load(get("https://api.ipsw.me/v4/device/%s?type=ipsw" % product)); fw = next(f for f in device["firmwares"] if f["buildid"] == build)
@@ -92,8 +94,8 @@ def safely(work):
     try: return work()
     except Exception as e: return "failed: %r" % e
 
-if len(sys.argv) < 3 or sys.argv[1] not in ("keys", "dt", "entry"): sys.exit(__doc__)
+if len(sys.argv) < 3 or sys.argv[1] not in ("keys", "dt", "iboot", "entry"): sys.exit(__doc__)
 if sys.argv[1] == "entry": [print(entry(sys.argv[2], b)) for b in sys.argv[3:]]; sys.exit()
-jobs = [(p, (lambda p=p: keys(p))) for p in sys.argv[2:]] if sys.argv[1] == "keys" else [(p, (lambda p=p: device_tree(p, sys.argv[2]))) for p in sys.argv[3:]]
+jobs = [(p, (lambda p=p: keys(p))) for p in sys.argv[2:]] if sys.argv[1] == "keys" else [(p, (lambda p=p: image(p, sys.argv[2], {"dt": "DeviceTree", "iboot": "iBoot"}[sys.argv[1]], sys.argv[1]))) for p in sys.argv[3:]]
 with ThreadPoolExecutor(4) as pool:
     for (p, _), r in zip(jobs, pool.map(lambda j: safely(j[1]), jobs)): print(p, "->", r)

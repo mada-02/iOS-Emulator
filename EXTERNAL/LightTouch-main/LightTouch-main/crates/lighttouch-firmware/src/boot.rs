@@ -30,6 +30,10 @@ pub enum Board {
     K93A,
     N78,
     P105,
+    K94,
+    K95,
+    P106,
+    P107,
 }
 
 impl Board {
@@ -48,6 +52,10 @@ impl Board {
             "k93aap" => Board::K93A,
             "n78ap" => Board::N78,
             "p105ap" => Board::P105,
+            "k94ap" => Board::K94,
+            "k95ap" => Board::K95,
+            "p106ap" => Board::P106,
+            "p107ap" => Board::P107,
             _ => return None,
         })
     }
@@ -66,6 +74,10 @@ impl Board {
             Board::K93A => "k93aap",
             Board::N78 => "n78ap",
             Board::P105 => "p105ap",
+            Board::K94 => "k94ap",
+            Board::K95 => "k95ap",
+            Board::P106 => "p106ap",
+            Board::P107 => "p107ap",
         }
     }
     pub fn soc(self) -> Soc {
@@ -74,7 +86,9 @@ impl Board {
             Board::N72 => Soc::S5l8720,
             Board::N18 | Board::N88 => Soc::S5l8920,
             Board::K48 | Board::N81 | Board::N90 => Soc::S5l8930,
-            Board::N94 | Board::K93 | Board::K93A | Board::N78 | Board::P105 => Soc::S5l8940,
+            Board::N94 | Board::N78 => Soc::S5l8940,
+            Board::K93 | Board::K93A | Board::K94 | Board::K95 => Soc::S5l8940,
+            Board::P105 | Board::P106 | Board::P107 => Soc::S5l8940,
         }
     }
     pub fn product_type(self) -> &'static str {
@@ -92,6 +106,10 @@ impl Board {
             Board::K93A => "iPad2,4",
             Board::N78 => "iPod5,1",
             Board::P105 => "iPad2,5",
+            Board::K94 => "iPad2,2",
+            Board::K95 => "iPad2,3",
+            Board::P106 => "iPad2,6",
+            Board::P107 => "iPad2,7",
         }
     }
     pub fn marketing_name(self) -> &'static str {
@@ -105,9 +123,9 @@ impl Board {
             Board::N81 => "iPod touch (4th generation)",
             Board::N90 => "iPhone 4",
             Board::N94 => "iPhone 4S",
-            Board::K93 | Board::K93A => "iPad 2",
+            Board::K93 | Board::K93A | Board::K94 | Board::K95 => "iPad 2",
             Board::N78 => "iPod touch (5th generation)",
-            Board::P105 => "iPad mini",
+            Board::P105 | Board::P106 | Board::P107 => "iPad mini",
         }
     }
     pub fn is_phone(self) -> bool {

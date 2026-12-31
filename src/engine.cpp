@@ -71,7 +71,7 @@ QemuIosPortableBoard Engine::FindBoard(const std::string &board) const {
 // The ways the supported boards start (ported from LightTouch's Portable/src/Storage.cpp):
 //   S5L8900 (iPod touch 1G, original iPhone) and S5L8720 (iPod touch 2G) start from their
 //   SecureROM (the boot ROM file); the A4-era boards start from files firmwarekit prepared;
-//   the A5 ones (iPhone 4S and iPad 2, experimental) too, from a kboot bundle and a PPN NAND page store.
+//   the A5 ones (iPhone 4S, iPad 2 and later, experimental) too, from a kboot bundle and a PPN NAND page store.
 enum class Family { S5L8900, S5L8720, A4, A5 };
 
 static const std::map<std::string, Family> kBoardFamilies = {
@@ -79,7 +79,8 @@ static const std::map<std::string, Family> kBoardFamilies = {
     {"n18ap", Family::A4},      {"n81ap", Family::A4},      {"n88ap", Family::A4},
     {"n90ap", Family::A4},      {"k48ap", Family::A4},      {"n94ap", Family::A5},
     {"k93ap", Family::A5},      {"k93aap", Family::A5},
-    {"n78ap", Family::A5},      {"p105ap", Family::A5},
+    {"n78ap", Family::A5},      {"p105ap", Family::A5},     {"k94ap", Family::A5},
+    {"k95ap", Family::A5},      {"p106ap", Family::A5},     {"p107ap", Family::A5},
 };
 
 bool KnownBoard(const std::string &board) { return kBoardFamilies.contains(board); }
