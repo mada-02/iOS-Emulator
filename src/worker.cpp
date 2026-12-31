@@ -853,12 +853,13 @@ Json Worker::SaveSnapshot(const std::string &name, bool landscape) {
 }
 
 // The web proxy listens before iOS boots; the engine forwards the guest's 10.0.2.100:3128 to it.
-// Its identity is kept per device in <data>\network\<id> (as LightTouch keeps it).
+// Its identity is kept per device in <data>\network\<id> (as LightTouch keeps it). The socket is named
+// relative to the folder the worker starts in (%TEMP%): a socket's path holds 107 bytes at most, and
+// the folder of a user with a long non-Latin name would fill them.
 void Worker::StartWebProxy(BootOptions &options) {
     try {
         proxy_ = std::make_unique<WebProxy>(DataDir() / "network" / device_.id);
-        const fs::path socket = fs::temp_directory_path() / ("ios-emulator-" + device_.id.substr(0, 8) + "-" +
-                                                             std::to_string(GetCurrentProcessId()) + ".sock");
+        const fs::path socket = "ios-emulator-" + device_.id.substr(0, 8) + "-" + std::to_string(GetCurrentProcessId()) + ".sock";
         proxy_->Listen(socket);
         options.proxySocket = socket;
         UpdateWebProxy();

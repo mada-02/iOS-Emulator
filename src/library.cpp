@@ -1,6 +1,7 @@
 #include "library.h"
 
 #include <algorithm>
+#include <mutex>
 
 fs::path LibraryDir() { return DataDir() / "library"; }
 
@@ -23,23 +24,32 @@ Json Device::Lock() const { return Json::parse(LoadFile(Base() / "device.lock.js
 
 std::string Device::Product() const { return ProductName(board); }
 
-std::string Device::Version() const {
+// What the lock says for the window, which asks on every frame. It's read once, since a device's base
+// never changes.
+struct LockFacts {
+    std::string version;
+    bool jailbroken = false;
+};
+
+static LockFacts FactsOf(const Device &device) {
+    static std::mutex mutex;
+    static std::map<fs::path, LockFacts> known;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (const auto found = known.find(device.Base()); found != known.end())
+        return found->second;
     try {
-        return Lock().value("product_version", build);
+        Json json = device.Lock();
+        // firmwarekit's --jailbreak turns on the "jailbreak" option of the recipe it records.
+        const Json options = json["entry"]["content"]["recipe"]["options"];
+        return known[device.Base()] = {json.value("product_version", device.build), options.is_object() && options.value("jailbreak", false)};
     } catch (...) {
-        return build;
+        return {device.build, false};
     }
 }
 
-bool Device::Jailbroken() const {
-    // firmwarekit's --jailbreak turns on the "jailbreak" option of the recipe it records.
-    try {
-        Json options = Lock()["entry"]["content"]["recipe"]["options"];
-        return options.is_object() && options.value("jailbreak", false);
-    } catch (...) {
-        return false;
-    }
-}
+std::string Device::Version() const { return FactsOf(*this).version; }
+
+bool Device::Jailbroken() const { return FactsOf(*this).jailbroken; }
 
 bool Device::Dirty() const { return fs::exists(State() / ".dirty"); }
 

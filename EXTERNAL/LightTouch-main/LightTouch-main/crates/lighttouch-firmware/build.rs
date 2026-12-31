@@ -62,7 +62,25 @@ fn iboot32patcher() {
     build.compile("iboot32patcher");
 }
 
+/// Windows only: firmwarekit.exe's manifest, which makes UTF-8 its code page (csrc/windows-utf8.manifest says why).
+fn utf8_manifest() {
+    println!("cargo:rerun-if-changed=csrc/windows-utf8.rc");
+    println!("cargo:rerun-if-changed=csrc/windows-utf8.manifest");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let object = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("windows-utf8.o");
+    let status = std::process::Command::new(std::env::var("WINDRES").unwrap_or("windres".into()))
+        .args(["-I", "csrc", "csrc/windows-utf8.rc", "-O", "coff", "-o"])
+        .arg(&object)
+        .status()
+        .expect("windres");
+    assert!(status.success(), "windres failed");
+    println!("cargo:rustc-link-arg-bins={}", object.display());
+}
+
 fn main() {
     activation();
     iboot32patcher();
+    utf8_manifest();
 }

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Save states: a disk. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<defs>
+<linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#b9c9ff"/><stop offset="0.48" stop-color="#6c87ea"/><stop offset="0.52" stop-color="#4b68d8"/><stop offset="1" stop-color="#2b43a8"/></linearGradient>
+<linearGradient id="m" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#fafbfd"/><stop offset="1" stop-color="#b9c0cc"/></linearGradient>
+<linearGradient id="l" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#ffffff"/><stop offset="1" stop-color="#e3e7ef"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="58.5" rx="21" ry="3.6" fill="#000000" fill-opacity="0.16"/>
+<path d="M8,11 Q8,6 13,6 H48 L57,15 V51 Q57,56 52,56 H13 Q8,56 8,51 Z" fill="url(#g)" stroke="#1b2a70" stroke-width="2.2" stroke-linejoin="round"/>
+<rect x="19" y="7.4" width="25" height="16" rx="1.5" ry="1.5" fill="url(#m)" stroke="#1b2a70" stroke-width="1.5"/>
+<rect x="34.5" y="10" width="6" height="10.5" fill="#3b4f9e"/>
+<rect x="15" y="31" width="34.5" height="24" rx="1.5" ry="1.5" fill="url(#l)" stroke="#1b2a70" stroke-width="1.5"/>
+<path d="M20,37.5 H44.5" stroke="#97a3c4" stroke-width="2" fill="none"/>
+<path d="M20,43 H44.5" stroke="#97a3c4" stroke-width="2" fill="none"/>
+<path d="M20,48.5 H44.5" stroke="#97a3c4" stroke-width="2" fill="none"/>
+</svg>

@@ -1,5 +1,7 @@
 #include "skin.h"
 
+#include "theme.h"
+
 #include "../third_party/qemu-ios/qemu-ios-ui.h"
 
 #include <GL/gl.h>
@@ -25,16 +27,15 @@ namespace {
 ImVec2 Min(ImVec2 a, ImVec2 b) { return ImVec2(std::min(a.x, b.x), std::min(a.y, b.y)); }
 ImVec2 Max(ImVec2 a, ImVec2 b) { return ImVec2(std::max(a.x, b.x), std::max(a.y, b.y)); }
 
-// The art each board wears. From the front, the iPod touch 3G looks the same as the 2G, and the
-// iPhone 4S as the iPhone 4. ponytail: the iPad 2 wears the iPad's, whose bezel is close enough.
+// The art each board wears. From the front, the iPod touch 3G looks the same as the 2G, and an iPad's
+// models with a modem the same as its Wi-Fi one.
 std::string SkinFile(const std::string &board) {
     static const std::map<std::string, std::string> files = {
         {"n45ap", "ipod-touch-1g.svg"}, {"n72ap", "ipod-touch-2g.svg"}, {"n18ap", "ipod-touch-2g.svg"},
         {"n81ap", "ipod-touch-4g.svg"}, {"m68ap", "iphone-2g.svg"},     {"n88ap", "iphone-3gs.svg"},
-        {"n90ap", "iphone-4.svg"},      {"k48ap", "ipad.svg"},          {"n94ap", "iphone-4.svg"},
-        {"k93ap", "ipad.svg"},
-        {"k93aap", "ipad.svg"},
-        {"k94ap", "ipad.svg"},          {"k95ap", "ipad.svg"},
+        {"n90ap", "iphone-4.svg"},      {"k48ap", "ipad.svg"},          {"n94ap", "iphone-4s.svg"},
+        {"k93ap", "ipad-2.svg"},        {"k93aap", "ipad-2.svg"},
+        {"k94ap", "ipad-2.svg"},        {"k95ap", "ipad-2.svg"},
         {"n78ap", "ipod-touch-5g.svg"}, {"p105ap", "ipad-mini.svg"},
         {"p106ap", "ipad-mini.svg"},    {"p107ap", "ipad-mini.svg"},
     };
@@ -93,6 +94,137 @@ ImVec2 ToPanel(ImVec2 shown, Orientation orientation, bool turned) {
     const ImVec2 device = orientation == Orientation::Landscape ? ImVec2(1 - shown.y, shown.x) : shown;
     // Then the quarter turn iOS gives its portrait UI on a landscape panel.
     return turned ? ImVec2(device.y, 1 - device.x) : device;
+}
+
+// ---- Other pictures --------------------------------------------------------------------------
+
+unsigned SvgTexture(const std::string &name, int height, float *aspect) {
+    struct Picture {
+        unsigned texture = 0;
+        float aspect = 1;
+    };
+    static std::map<std::pair<std::string, int>, Picture> made;   // kept until the app exits
+    auto [found, isNew] = made.try_emplace({name, height});
+    Picture &picture = found->second;
+    if (isNew) {
+        try {
+            std::string svg = LoadFile(ResourcesDir() / Widen(name + ".svg"));
+            if (NSVGimage *image = nsvgParse(svg.data(), "px", 96)) {
+                picture.aspect = image->width / image->height;
+                const int width = std::max(1, int(std::ceil(float(height) * picture.aspect)));
+                std::vector<uint8_t> rgba(size_t(width) * height * 4);
+                NSVGrasterizer *rasterizer = nsvgCreateRasterizer();
+                nsvgRasterize(rasterizer, image, 0, 0, height / image->height, rgba.data(), width, height, width * 4);
+                nsvgDeleteRasterizer(rasterizer);
+                nsvgDelete(image);
+                picture.texture = UploadTexture(rgba, width, height);
+            }
+        } catch (const std::exception &e) {
+            Log("picture %s: %s", name.c_str(), e.what());
+        }
+    }
+    if (aspect)
+        *aspect = picture.aspect;
+    return picture.texture;
+}
+
+// ---- The lock screen -------------------------------------------------------------------------
+
+namespace {
+
+// Pixels per point of the pictured screen: an iPad's is 768 points wide, the others' 320.
+float PointSize(ImVec2 min, ImVec2 max) {
+    const float width = max.x - min.x;
+    return width / (width > (max.y - min.y) * 0.7f ? 768 : 320);
+}
+
+constexpr float kLockBar = 96, kTrack = 278, kTrackHeight = 52, kKnob = 68;   // points
+
+std::string Now(bool date) {   // as Windows is set to show them, in the user's language
+    wchar_t text[80] = L"", day[80] = L"", order[80] = L"MMMM d";
+    if (!date) {
+        GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS | TIME_NOTIMEMARKER, nullptr, nullptr, text, 80);
+        return Narrow(text);
+    }
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, L"dddd", day, 80, nullptr);
+    GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, LOCALE_SMONTHDAY, order, 80);   // "MMMM d", or "d MMMM"
+    GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, 0, nullptr, order, text, 80, nullptr);
+    return Narrow(day) + ", " + Narrow(text);
+}
+
+}   // namespace
+
+void LockSlider(ImVec2 min, ImVec2 max, ImVec2 &knobMin, ImVec2 &knobMax, float &travel) {
+    const float pt = PointSize(min, max);
+    const float left = (min.x + max.x - kTrack * pt) / 2 + 3 * pt, middle = max.y - kLockBar * pt / 2;
+    knobMin = ImVec2(left, middle - (kTrackHeight / 2 - 3) * pt);
+    knobMax = ImVec2(left + kKnob * pt, middle + (kTrackHeight / 2 - 3) * pt);
+    travel = (kTrack - kKnob - 6) * pt;
+}
+
+void DrawLockScreen(ImDrawList *draw, ImVec2 min, ImVec2 max, const std::string &version, const std::string &slider, float slide) {
+    const int major = std::atoi(version.c_str());
+    const bool flat = major >= 7;   // no more gloss from iOS 7 on
+    const float width = max.x - min.x, height = max.y - min.y, pt = PointSize(min, max), centre = (min.x + max.x) / 2;
+
+    // The wallpaper fills the screen, cut from its middle. It's made at a few sizes and scaled between them.
+    int size = 128;
+    while (size < height && size < 2048)
+        size *= 2;
+    float aspect = 1;
+    const unsigned texture = SvgTexture(std::string("wallpapers\\") + (flat ? "clouds" : major >= 4 ? "drops" : "ribbons"), size, &aspect);
+    if (!texture) {
+        draw->AddRectFilled(min, max, IM_COL32(12, 14, 18, 255));
+        return;
+    }
+    const float shown = width / height / aspect;   // above 1, its top and bottom are cut; below, its sides
+    const ImVec2 cut(shown < 1 ? (1 - shown) / 2 : 0, shown > 1 ? (1 - 1 / shown) / 2 : 0);
+    draw->AddImage(ImTextureID(texture), min, max, cut, ImVec2(1 - cut.x, 1 - cut.y));
+    if (pt < 0.35f)
+        return;
+
+    auto text = [&](ImFont *font, float points, float y, const std::string &what, ImU32 color, ImU32 emboss = 0) {
+        const float pixels = std::floor(points * pt);
+        PutText(draw, font, pixels, ImVec2(centre - TextSize(font, pixels, what).x / 2, y), color, what, emboss, true);
+    };
+    const float bar = kLockBar * pt;
+    if (!flat) {   // the glass bars at the top and the bottom
+        for (const float y : {min.y + 20 * pt, max.y - bar}) {
+            GradientRect(draw, ImVec2(min.x, y), ImVec2(max.x, y + bar / 2), IM_COL32(120, 128, 140, 255), IM_COL32(48, 52, 60, 255), 0, 0, 0.62f);
+            draw->AddRectFilled(ImVec2(min.x, y + bar / 2), ImVec2(max.x, y + bar), IM_COL32(0, 0, 0, 165));
+            draw->AddLine(ImVec2(min.x, y), ImVec2(max.x, y), IM_COL32(255, 255, 255, 60));
+        }
+        draw->AddRectFilled(min, ImVec2(max.x, min.y + 20 * pt), IM_COL32(0, 0, 0, 190));
+    }
+    text(g_lightFont, flat ? 78.0f : 66.0f, min.y + (flat ? 34 : 14) * pt, Now(false), IM_COL32_WHITE, flat ? 0 : IM_COL32(0, 0, 0, 160));
+    text(nullptr, 18, min.y + (flat ? 118 : 88) * pt, Now(true), IM_COL32(255, 255, 255, 235), flat ? 0 : IM_COL32(0, 0, 0, 160));
+
+    ImVec2 knobMin, knobMax;
+    float travel;
+    LockSlider(min, max, knobMin, knobMax, travel);
+    const float middle = (knobMin.y + knobMax.y) / 2, moved = slide * travel;
+    const ImU32 ink = IM_COL32(255, 255, 255, int(225 * std::max(0.0f, 1 - slide * 2)));   // fades as the knob comes
+    if (flat) {   // the words themselves slide
+        const std::string words = "> " + slider;
+        const float pixels = std::floor(24 * pt);
+        PutText(draw, g_lightFont, pixels, ImVec2(centre - TextSize(g_lightFont, pixels, words).x / 2 + moved, middle - pixels * 0.6f), IM_COL32(255, 255, 255, 240), words);
+        return;
+    }
+    const ImVec2 trackMin(knobMin.x - 3 * pt, knobMin.y - 3 * pt), trackMax(trackMin.x + kTrack * pt, knobMax.y + 3 * pt);
+    GradientRect(draw, trackMin, trackMax, IM_COL32(0, 0, 0, 255), IM_COL32(44, 46, 52, 255), 12 * pt, 0, 0.75f);
+    draw->AddRect(trackMin, trackMax, IM_COL32(150, 156, 168, 110), 12 * pt);
+    const float pixels = std::floor(22 * pt);
+    const float words = (knobMax.x + trackMax.x) / 2 - TextSize(nullptr, pixels, slider).x / 2;
+    draw->PushClipRect(ImVec2(knobMax.x + moved, trackMin.y), trackMax, true);
+    PutText(draw, nullptr, pixels, ImVec2(words, middle - pixels / 2), ink, slider);
+    draw->PopClipRect();
+    const ImVec2 from(knobMin.x + moved, knobMin.y), to(knobMax.x + moved, knobMax.y);
+    GradientRect(draw, from, ImVec2(to.x, middle), IM_COL32(250, 250, 252, 255), IM_COL32(206, 209, 215, 255), 9 * pt, ImDrawFlags_RoundCornersTop);
+    GradientRect(draw, ImVec2(from.x, middle), to, IM_COL32(176, 180, 188, 255), IM_COL32(212, 215, 220, 255), 9 * pt, ImDrawFlags_RoundCornersBottom);
+    const float x = (from.x + to.x) / 2, a = 10 * pt;   // the arrow on it
+    const ImVec2 arrow[] = {ImVec2(x - a * 1.4f, middle - a * 0.5f), ImVec2(x, middle - a * 0.5f), ImVec2(x, middle - a * 1.2f), ImVec2(x + a * 1.4f, middle),
+                            ImVec2(x, middle + a * 1.2f),            ImVec2(x, middle + a * 0.5f), ImVec2(x - a * 1.4f, middle + a * 0.5f)};
+    draw->AddConcavePolyFilled(arrow, 7, IM_COL32(104, 108, 118, 255));
 }
 
 // ---- Loading ---------------------------------------------------------------------------------

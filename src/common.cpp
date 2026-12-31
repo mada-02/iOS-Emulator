@@ -46,7 +46,7 @@ fs::path ResourcesDir() {
     return found;
 }
 
-fs::path DataDir() {
+fs::path HomeDir() {
     static const fs::path dir = [] {
         fs::path custom = EnvPath(L"IOS_EMULATOR_DATA");
         fs::path path = !custom.empty() ? custom : EnvPath(L"LOCALAPPDATA") / "iOS-Emulator";
@@ -54,6 +54,40 @@ fs::path DataDir() {
         return path;
     }();
     return dir;
+}
+
+// The data folder in use. If the chosen one can't be reached, it's HomeDir() for now, and `missing`
+// says which it was: starting over silently in an empty library would look like losing the devices.
+struct DataFolder {
+    fs::path dir = HomeDir(), missing;
+
+    DataFolder() {
+        fs::path chosen;
+        try {
+            chosen = Widen(Json::parse(LoadFile(HomeDir() / "settings.json")).value("dataFolder", ""));
+        } catch (...) {
+            return;   // no settings yet
+        }
+        if (chosen.empty() || !chosen.is_absolute())
+            return;
+        std::error_code error;
+        fs::create_directories(chosen, error);
+        (fs::is_directory(chosen, error) ? dir : missing) = chosen;
+    }
+};
+
+static DataFolder &CurrentDataFolder() {
+    static DataFolder folder;
+    return folder;
+}
+
+fs::path DataDir() { return CurrentDataFolder().dir; }
+
+fs::path MissingDataDir() { return CurrentDataFolder().missing; }
+
+void SetDataDir(const fs::path &dir) {
+    CurrentDataFolder().dir = dir;
+    CurrentDataFolder().missing.clear();
 }
 
 // ---- Text and files --------------------------------------------------------------------------
@@ -364,11 +398,12 @@ ChildProcess ChildProcess::Launch(const fs::path &program, const LaunchOptions &
     for (const auto &arg : options.args)
         commandLine += L" " + QuoteArgument(arg);
     std::wstring environment = EnvironmentBlock(options);
+    const fs::path cwd = options.cwd.empty() ? program.parent_path() : options.cwd;
     PROCESS_INFORMATION info{};
     BOOL ok = CreateProcessW(program.c_str(), commandLine.data(), nullptr, nullptr, !handles.empty(),
                              CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT |
                                  EXTENDED_STARTUPINFO_PRESENT,
-                             environment.data(), program.parent_path().c_str(), &startup.StartupInfo, &info);
+                             environment.data(), cwd.c_str(), &startup.StartupInfo, &info);
     DWORD error = GetLastError();
     DeleteProcThreadAttributeList(attributes);
     cleanup();

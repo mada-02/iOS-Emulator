@@ -41,7 +41,8 @@ Session::~Session() {
 
 fs::path Session::WorkerLog() const { return LogsDir() / ("worker-" + device_.id.substr(0, 8) + ".log"); }
 
-// lighttouch-usbmuxd.exe <pairing folder>: once it listens, it prints
+// lighttouch-usbmuxd.exe <pairing folder>: it's started in that folder and given ".", because it reads its
+// arguments in Windows' own code page, which loses most names of non-Latin users. Once it listens, it prints
 //   DAEMON {"format":"lighttouch-windows-usbmux","pid":..,"created":"..","client_port":..,"guest_port":..,"token":..}
 // The guest's USB port connects to guest_port; libusbmuxd clients connect to client_port.
 // It exits when we write "stop" to its stdin (or the pipe closes).
@@ -50,7 +51,8 @@ void Session::StartUsbmuxd() {
     fs::create_directories(pairing);
     const std::string token = RandomHex(16);
     LaunchOptions options;
-    options.args = {pairing.wstring()};
+    options.args = {L"."};
+    options.cwd = pairing;
     options.env = {{"LTW_SESSION_PROFILE", device_.id}, {"LTW_SESSION_TOKEN", token}, {"LTW_SESSION_GENERATION", "1"}};
     options.removeEnv = {"IT_USB_TCP", "USBMUXD_SOCKET_ADDRESS", "USBMUXD_QEMU_ADDR"};
     options.pipeStdin = true;
@@ -155,6 +157,7 @@ void Session::StartWorker(const SessionOptions &options) {
     };
     launch.pipeStdin = true;
     launch.log = WorkerLog();
+    launch.cwd = fs::temp_directory_path();   // where the web proxy's socket goes (Worker::StartWebProxy)
     launch.inherit = {eventsWrite};
     fs::remove(launch.log);
     wchar_t exe[MAX_PATH * 2];

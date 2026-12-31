@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The lock screen of a stopped device on iPhone OS 1 to 3. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 960" width="640" height="960">
+<defs>
+<linearGradient id="sky" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#04070f"/><stop offset="0.55" stop-color="#0b2246"/><stop offset="1" stop-color="#02040a"/></linearGradient>
+<radialGradient id="halo" cx="50.0%" cy="50.0%" r="50.0%"><stop offset="0" stop-color="#5fb4ff" stop-opacity="0.75"/><stop offset="0.45" stop-color="#1f63c4" stop-opacity="0.35"/><stop offset="1" stop-color="#0b2246" stop-opacity="0"/></radialGradient>
+<linearGradient id="ribbon" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0" stop-color="#bfe4ff" stop-opacity="0"/><stop offset="0.5" stop-color="#bfe4ff" stop-opacity="0.5"/><stop offset="1" stop-color="#bfe4ff" stop-opacity="0"/></linearGradient>
+</defs>
+<rect width="640" height="960" fill="url(#sky)"/>
+<circle cx="350" cy="560" r="460" fill="url(#halo)"/>
+<path d="M-20,540 C160,320 420,660 660,340" fill="none" stroke="url(#ribbon)" stroke-width="1.2" stroke-opacity="0.3"/>
+<path d="M-20,555 C160,350 420,660 660,362" fill="none" stroke="url(#ribbon)" stroke-width="2.3" stroke-opacity="0.4"/>
+<path d="M-20,570 C160,380 420,660 660,384" fill="none" stroke="url(#ribbon)" stroke-width="3.4" stroke-opacity="0.4"/>
+<path d="M-20,585 C160,410 420,660 660,406" fill="none" stroke="url(#ribbon)" stroke-width="4.5" stroke-opacity="0.5"/>
+<path d="M-20,600 C160,440 420,660 660,428" fill="none" stroke="url(#ribbon)" stroke-width="1.2" stroke-opacity="0.5"/>
+<path d="M-20,615 C160,470 420,660 660,450" fill="none" stroke="url(#ribbon)" stroke-width="2.3" stroke-opacity="0.6"/>
+<path d="M-20,630 C160,500 420,660 660,472" fill="none" stroke="url(#ribbon)" stroke-width="3.4" stroke-opacity="0.6"/>
+<path d="M-20,645 C160,530 420,660 660,494" fill="none" stroke="url(#ribbon)" stroke-width="4.5" stroke-opacity="0.6"/>
+<path d="M-20,660 C160,560 420,660 660,516" fill="none" stroke="url(#ribbon)" stroke-width="1.2" stroke-opacity="0.7"/>
+<path d="M-20,675 C160,590 420,660 660,538" fill="none" stroke="url(#ribbon)" stroke-width="2.3" stroke-opacity="0.7"/>
+<path d="M-20,690 C160,620 420,660 660,560" fill="none" stroke="url(#ribbon)" stroke-width="3.4" stroke-opacity="0.8"/>
+<path d="M-20,705 C160,650 420,660 660,582" fill="none" stroke="url(#ribbon)" stroke-width="4.5" stroke-opacity="0.8"/>
+<path d="M-20,720 C160,680 420,660 660,604" fill="none" stroke="url(#ribbon)" stroke-width="1.2" stroke-opacity="0.8"/>
+<path d="M-20,735 C160,710 420,660 660,626" fill="none" stroke="url(#ribbon)" stroke-width="2.3" stroke-opacity="0.9"/>
+<path d="M-20,750 C160,740 420,660 660,648" fill="none" stroke="url(#ribbon)" stroke-width="3.4" stroke-opacity="0.9"/>
+<path d="M-20,765 C160,770 420,660 660,670" fill="none" stroke="url(#ribbon)" stroke-width="4.5" stroke-opacity="0.9"/>
+</svg>

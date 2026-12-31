@@ -23,7 +23,10 @@ using Json = nlohmann::json;
 
 fs::path ExeDir();         // the folder holding iOS-Emulator.exe
 fs::path ResourcesDir();   // the bundled "resources" folder (next to the exe, or in a parent folder)
-fs::path DataDir();        // %LOCALAPPDATA%\iOS-Emulator, where devices, downloads and logs live
+fs::path HomeDir();        // %LOCALAPPDATA%\iOS-Emulator (or $IOS_EMULATOR_DATA), which holds settings.json
+fs::path DataDir();        // where devices, downloads and logs live: HomeDir(), or the folder chosen in Settings
+void SetDataDir(const fs::path &dir);   // from now on, in this process (Settings keeps the choice, "dataFolder")
+fs::path MissingDataDir(); // the chosen folder when it can't be reached (a drive that's unplugged), else empty
 
 // ---- Text and files --------------------------------------------------------------------------
 
@@ -52,6 +55,7 @@ struct LaunchOptions {
     bool pipeStdin = false;                      // give the child a stdin pipe we write to
     bool pipeStdout = false;                     // give the child a stdout pipe we read from
     fs::path log;                                // stderr (and stdout when not piped) go here; empty = nowhere
+    fs::path cwd;                                // the folder it starts in; empty = the program's own
     std::vector<HANDLE> inherit;                 // extra handles the child inherits (must be inheritable)
 };
 

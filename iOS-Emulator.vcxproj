@@ -82,6 +82,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\common.cpp" />
+    <ClCompile Include="src\datafolder.cpp" />
     <ClCompile Include="src\engine.cpp" />
     <ClCompile Include="src\firmware.cpp" />
     <ClCompile Include="src\ipa.cpp" />
@@ -94,6 +95,7 @@
     <ClCompile Include="src\session.cpp" />
     <ClCompile Include="src\skin.cpp" />
     <ClCompile Include="src\snapshot.cpp" />
+    <ClCompile Include="src\theme.cpp" />
     <ClCompile Include="src\ui.cpp" />
     <ClCompile Include="src\worker.cpp" />
     <ClCompile Include="third_party\imgui\imgui.cpp" />
@@ -106,6 +108,7 @@
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="src\common.h" />
+    <ClInclude Include="src\datafolder.h" />
     <ClInclude Include="src\engine.h" />
     <ClInclude Include="src\firmware.h" />
     <ClInclude Include="src\ipa.h" />
@@ -117,6 +120,7 @@
     <ClInclude Include="src\session.h" />
     <ClInclude Include="src\skin.h" />
     <ClInclude Include="src\snapshot.h" />
+    <ClInclude Include="src\theme.h" />
     <ClInclude Include="src\ui.h" />
     <ClInclude Include="src\worker.h" />
   </ItemGroup>

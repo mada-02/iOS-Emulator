@@ -16,13 +16,14 @@ It is heavily WIP and still has bugs.
 
 ## Using it
 
-1. **Add a device**: pick the device from the grid, then turn the wheel to an iOS version (a green dot
-   marks versions tested to run well; the iPod touch 2G on 3.1.3 is the fastest). Leave **Jailbreak** on
-   to get Cydia, apt, bash and root file access. The app downloads the IPSW and prepares the device; it
-   takes one to a few minutes. Devices made by LightTouch can be imported from the bottom of the grid.
-2. **Start** it (or press the pictured device's Sleep/Wake button). The device is drawn as it looked,
-   and its buttons work: click Home, Sleep/Wake or the volume keys, and hold them as on the real one.
-   The mouse is your finger:
+1. **New** (in the toolbar) adds a device: click iPhone, iPod touch or iPad, then the model, then turn the
+   wheel to an iOS version (a green dot marks versions tested to run well; the iPod touch 2G on 3.1.3 is
+   the fastest). Leave **Jailbreak** on to get Cydia, apt, bash and root file access. The app downloads the
+   IPSW and prepares the device; it takes one to a few minutes. Devices made by LightTouch can be imported
+   from the bottom of the first page.
+2. **Start** it, with the button, by sliding the slider on its lock screen, or with the pictured device's
+   Sleep/Wake button. The device is drawn as it looked, and its buttons work: click Home, Sleep/Wake or the
+   volume keys, and hold them as on the real one. The mouse is your finger:
 
    | Input | Does |
    | --- | --- |
@@ -41,22 +42,22 @@ It is heavily WIP and still has bugs.
    | Back / Start on a controller | Home / Sleep-Wake (held while the button is), in Controls mode |
    | LB / RB on a controller | Volume down / up, in Controls mode |
 
-   The toolbar under the device has Rotate, Pause, Screenshot, Record, Fullscreen, Save state, Load
-   state, Sound, Internet, Web proxy and Stop; hover a button to see what it does. The row under it has
-   the keyboard's mode button and **Edit controls**.
-3. **Stop** shuts iOS down cleanly, like sliding to power off. Each device keeps its own storage; the
-   prepared system is never changed, and **Erase** brings a device back to it, deleting its save
-   states too.
+   The black bar along the bottom has Rotate, Pause, Screenshot, Record, Fullscreen, Save, Load, Sound,
+   Internet and Proxy; hover a button to see what it does. The row under the device has the keyboard's mode
+   button and **Edit controls**. The Machine and View menus have most of these too, and Help lists the keys.
+3. **Shut Down** (in the toolbar) stops iOS cleanly, like sliding to power off. Each device keeps its own
+   storage; the prepared system is never changed, and **Erase**, on a stopped device's page, brings it back
+   to that, deleting its save states too.
 
 **Save states** work as on a console emulator: save the running device, and later carry on from that
 exact moment, with the same app open. Each device has one quick save, which F5 replaces, and any
-number of named ones, from the Save state button. The guest stands still while it saves, which takes
-about a second on an iPod touch. Load state lists them with a thumbnail, the time and the size, and
-renames or deletes them. A stopped device can load too, from **Save states...** under Start.
+number of named ones, from the Save button. The guest stands still while it saves, which takes
+about a second on an iPod touch. Load lists them with a thumbnail, the time and the size, and
+renames or deletes them. A stopped device can load too, from **States** in the toolbar.
 
 A load replaces what the device has stored now, so it asks first (Enter goes ahead). iOS is not shut
 down: the running session ends at once, and the slot takes over within seconds, turned the way it was
-saved. **Stop** then shuts down as usual. Connections that were open when it was saved are gone, USB
+saved. **Shut Down** then works as usual. Connections that were open when it was saved are gone, USB
 services can take about 40 s to come back, and the clock is put right within a few seconds, though
 the status bar may show the old time until the minute changes. A slot takes about the device's memory
 plus its storage on disk, and it only loads with the engine that saved it, so an emulator update can
@@ -107,6 +108,15 @@ the rest of the screen while you edit. Outside the editor, faint labels show the
 controls** in Settings). A key must be pressed again after the mode changes, the device rotates, or
 the window loses focus. The controls are saved to `keymap.json` in the device's folder, which Erase
 leaves alone.
+
+### The data folder
+
+Devices, downloaded firmware and logs are kept in `%LOCALAPPDATA%\iOS-Emulator`. **Settings**, **Data
+folder**, **Change...** puts them somewhere else, such as a bigger drive, and asks whether to move what you
+have there or to start with an empty library. If the folder you pick already holds devices, the app shows
+those. It takes a folder on an NTFS drive (the devices' flash images need sparse files, which FAT32 and
+exFAT lack), and only while no device runs. A move to another drive copies everything before it deletes
+anything, and can be cancelled. User names and folders can have spaces and any alphabet.
 
 ### Internet and the web proxy
 
@@ -240,9 +250,11 @@ iOS-Emulator.exe (the window)                 iOS-Emulator.exe --worker (one per
 | File | What it does |
 | --- | --- |
 | `src/main.cpp` | Entry point and the command-line modes |
-| `src/ui.cpp` | The window: device list, the device and its toolbar, fullscreen, Add Device (grid and version wheel), developer panel, settings |
+| `src/ui.cpp` | The window: menus and toolbar, device list, the device and its controls, fullscreen, Add Device, developer panel, settings |
+| `src/theme.cpp` | The look: fonts, colours and widgets in the style of classic iOS and the old VirtualBox (glossy buttons, bars, lists, switches, alerts, the version wheel) |
+| `src/datafolder.cpp` | Choosing another data folder and moving the data there |
 | `src/keymap.cpp` | Keys that hold fingers on the screen: the layouts, `keymap.json`, moving a control's fingers |
-| `src/skin.cpp` | The pictured devices: draws `resources\skins\*.svg` (with nanosvg), turned for landscape, with working buttons |
+| `src/skin.cpp` | The pictured devices: draws `resources\skins\*.svg` (with nanosvg), turned for landscape, with working buttons, and a stopped device's lock screen |
 | `src/session.cpp` | A running device as the window sees it: starts the helpers, reads frames and events |
 | `src/worker.cpp` | The worker process: runs the engine, sound, commands, typing (through `it_typein`) |
 | `src/engine.cpp` | The engine's C API and each board's boot command line |
@@ -255,10 +267,11 @@ iOS-Emulator.exe (the window)                 iOS-Emulator.exe --worker (one per
 
 ### Where things are
 
-`%LOCALAPPDATA%\iOS-Emulator` holds `library\records\<id>\` (one folder per device: `base\` as prepared,
+`%LOCALAPPDATA%\iOS-Emulator`, or the data folder chosen in Settings, holds `library\records\<id>\` (one folder per device: `base\` as prepared,
 `state\` with everything it wrote, `snapshots\<name>\` with its save states, `keymap.json`,
 `record.json`), `pairing\` (USB pairing records), `network\<id>\` (each device's web proxy certificate),
-`logs\` (`app.log`, `worker-*.log`, `usbmuxd-*.log`, `firmwarekit.log`) and `settings.json`. A save state
+`downloads\` (IPSWs) and `logs\` (`app.log`, `worker-*.log`, `usbmuxd-*.log`, `firmwarekit.log`).
+`settings.json` always stays in `%LOCALAPPDATA%\iOS-Emulator`. A save state
 holds `machine.state`, a copy of `state\`, `thumbnail.png` and `slot.json`. Screenshots go to
 `Pictures\iOS-Emulator`.
 
@@ -282,7 +295,8 @@ guest tools and firmware catalog, in `resources\`), [qemu-ios](https://github.co
 [QEMU](https://www.qemu.org), [libimobiledevice](https://libimobiledevice.org),
 [Dear ImGui](https://github.com/ocornut/imgui) and [OpenSSL](https://www.openssl.org), with
 [nlohmann/json](https://github.com/nlohmann/json) and [nanosvg](https://github.com/memononen/nanosvg).
-The device pictures in `resources\skins` are drawn for this project from the devices' published dimensions.
+The device pictures in `resources\skins` are drawn for this project from the devices' published dimensions, and
+so are the wallpapers and icons beside them.
 The licenses of the bundled components are in `resources\licenses` and `third_party`.
 
 Like LightTouch, this program is free software under the GNU GPL, version 2 or (at your option) any

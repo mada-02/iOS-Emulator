@@ -1,6 +1,8 @@
 #include "ui.h"
 
 #include "common.h"
+#include "datafolder.h"
+#include "ipa.h"
 #include "library.h"
 #include "engine.h"
 #include "firmware.h"
@@ -8,6 +10,7 @@
 #include "session.h"
 #include "skin.h"
 #include "snapshot.h"
+#include "theme.h"
 
 #include "imgui.h"
 #include "imgui_internal.h"   // GetKeyData and IsGamepadKey, for the controller's analog keys
@@ -20,6 +23,7 @@
 #include <shellapi.h>
 #include <commdlg.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 
 #include <cmath>
 #include <ctime>
@@ -48,7 +52,7 @@ enum class KeyboardMode {
 };
 const char *const kKeyboardModes[] = {"Shortcuts", "Typing", "Controls"};   // by KeyboardMode
 
-// The app's preferences, kept in <data>\settings.json.
+// The app's preferences, kept in <home>\settings.json (HomeDir).
 struct Settings {
     bool internet = true;      // new sessions start with guest internet on
     bool webProxy = true;      // ...and HTTPS through the web proxy (proxy.h)
@@ -61,8 +65,9 @@ struct Settings {
     bool showControls = true;  // faint labels show where the controls are, in Controls mode
     bool devTools = false;     // the developer tools show beside a running device
     std::string selected;      // the device selected last
+    std::string dataFolder;    // where the user put the data (DataDir reads it from the file); empty: the default
 
-    static fs::path File() { return DataDir() / "settings.json"; }
+    static fs::path File() { return HomeDir() / "settings.json"; }
 
     static KeyboardMode ModeNamed(const std::string &name, KeyboardMode otherwise) {
         for (int mode = 0; mode < int(std::size(kKeyboardModes)); mode++)
@@ -92,6 +97,7 @@ struct Settings {
             showControls = j.value("showControls", showControls);
             devTools = j.value("devTools", devTools);
             selected = j.value("selected", selected);
+            dataFolder = j.value("dataFolder", dataFolder);
         } catch (...) {
             // first start, or an unreadable file: keep the defaults
         }
@@ -108,7 +114,9 @@ struct Settings {
                   {"beforeControls", kKeyboardModes[int(beforeControls)]},
                   {"showControls", showControls},
                   {"devTools", devTools},
-                  {"selected", selected}};
+                  {"selected", selected},
+                  {"dataFolder", dataFolder}};
+        fs::create_directories(HomeDir());
         SaveFile(File(), j.dump(2));
     }
 
@@ -225,93 +233,13 @@ struct Texture {
 
 // ---- Small UI helpers ------------------------------------------------------------------------
 
-const ImVec4 kAccent(0.29f, 0.56f, 0.98f, 1.0f);
-const ImVec4 kGood(0.35f, 0.80f, 0.45f, 1.0f);
-const ImVec4 kWarn(0.95f, 0.70f, 0.25f, 1.0f);
-const ImVec4 kBad(0.95f, 0.40f, 0.40f, 1.0f);
-const ImVec4 kDim(0.60f, 0.62f, 0.66f, 1.0f);
-
-void DimText(const std::string &text) { ImGui::TextColored(kDim, "%s", text.c_str()); }
-
 const char *const kWebProxyTip =
     "HTTPS goes through a proxy on this computer, which speaks the old encryption iOS knows to iOS and modern "
     "encryption to websites. Most of today's websites need it on these iOS versions. Off, iOS connects to "
     "websites itself.";
 
-// A button that's drawn disabled (and never fires) when `enabled` is false.
-bool Button(const char *label, bool enabled = true, ImVec2 size = ImVec2(0, 0)) {
-    ImGui::BeginDisabled(!enabled);
-    bool clicked = ImGui::Button(label, size);
-    ImGui::EndDisabled();
-    return clicked;
-}
-
-void Tooltip(const char *text) {
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("%s", text);
-}
-
-// Fonts besides the UI's own, loaded in RunUi (null when Windows lacks them): a large one for the
-// version wheel, a semibold one for titles. g_icons tells whether the icons below were merged in.
-ImFont *g_largeFont = nullptr, *g_titleFont = nullptr;
-bool g_icons = false;
-
-// Icons: glyphs of Windows' Segoe MDL2 Assets font, merged into the UI font.
-namespace icon {
-const char *const kRotate = "", *const kPause = "", *const kPlay = "", *const kCamera = "",
-                  *const kFullscreen = "", *const kVolume = "", *const kMute = "",
-                  *const kGlobe = "", *const kLock = "", *const kStop = "", *const kCode = "",
-                  *const kLeft = "", *const kRight = "";
-const char *const kRecord = "\xEE\x9F\x88";   // U+E7C8
-const char *const kEdit = "\xEE\x9C\x8F";     // U+E70F
-const char *const kSave = "\xEE\x9D\x8E";     // U+E74E
-const char *const kLoad = "\xEE\xA0\x9C";     // U+E81C
-}
-
-// A toolbar button: its icon (or `name`, without the icon font), drawn highlighted while `on`, and in
-// `ink` when one is given.
-bool IconButton(const char *icon, const char *name, const std::string &tip, bool on = false,
-                const ImVec4 *ink = nullptr) {
-    if (on) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.19f, 0.33f, 0.56f, 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.40f, 0.66f, 1));
-    }
-    if (ink)
-        ImGui::PushStyleColor(ImGuiCol_Text, *ink);
-    ImGui::PushID(name);
-    const bool clicked = g_icons ? ImGui::Button(icon, ImVec2(ImGui::GetFrameHeight() * 1.4f, 0)) : ImGui::Button(name);
-    ImGui::PopID();
-    ImGui::PopStyleColor((on ? 2 : 0) + (ink ? 1 : 0));
-    Tooltip(tip.c_str());
-    return clicked;
-}
-
-// The width IconButton takes.
-float IconButtonWidth(const char *name) {
-    return g_icons ? ImGui::GetFrameHeight() * 1.4f
-                   : ImGui::CalcTextSize(name).x + ImGui::GetStyle().FramePadding.x * 2;
-}
-
-float ButtonWidth(const char *label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2; }
-
 // A popup of ours is open, so the keys belong to it rather than to iOS.
 bool AnyPopupOpen() { return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel); }
-
-// Moves the cursor so that a row `width` pixels wide is centred in the space left on this line.
-void CenterRow(float width) {
-    const float avail = ImGui::GetContentRegionAvail().x;
-    if (avail > width)
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - width) / 2);
-}
-
-// Text in another font (or the UI's, when it's missing).
-void FontText(ImFont *font, const std::string &text, ImVec4 color = ImVec4(1, 1, 1, 1)) {
-    if (font)
-        ImGui::PushFont(font);
-    ImGui::TextColored(color, "%s", text.c_str());
-    if (font)
-        ImGui::PopFont();
-}
 
 // The iOS-Emulator folder in one of the user's folders (Pictures, Videos), or `fallback` in the
 // app's data folder when Windows doesn't know it. Created if it's missing.
@@ -337,147 +265,7 @@ std::wstring StampedName(const Device &device, const char *extension) {
     return Widen(device.name + stamp);
 }
 
-// ---- The drum wheel --------------------------------------------------------------------------
-
-// A wheel's motion, kept between frames.
-struct Drum {
-    static constexpr float kBriskPull = 16, kFlingPull = 6;
-
-    float position = 0;     // the row at its centre (between two while it turns)
-    float target = 0;       // the row it's turning to
-    float velocity = 0;     // rows per second
-    float pull = kBriskPull;   // how hard the target draws it (1/s)
-    bool dragging = false, dragged = false;
-    float pressedAt = 0;    // where the mouse went down (y)
-    int chosen = -1;        // the row it last reported
-
-    bool Moving() const { return dragging || position != target || velocity != 0; }
-};
-
-struct WheelRow {
-    std::string label, detail;   // "iOS 4.2.1", "8C148"
-    bool tested = false;         // marked with a green dot
-};
-
-// A drum wheel like iOS's picker: the rows sit on a turning cylinder, and the one in the middle band
-// is chosen. It turns with the mouse wheel, by dragging (it coasts a little when let go, then settles
-// on a row), by clicking a row, and with Up and Down while the mouse is over it. `selected` is the
-// chosen row, in and out.
-void DrumPicker(const char *id, const std::vector<WheelRow> &rows, int &selected, Drum &drum, float width,
-                int visibleRows = 7) {
-    const int count = int(rows.size());
-    if (count == 0)
-        return;
-    ImFont *font = g_largeFont ? g_largeFont : ImGui::GetFont();
-    const float rowHeight = std::floor(font->FontSize * 1.55f), height = rowHeight * visibleRows;
-    const float radius = height / 2;   // of the cylinder, so its visible half fills the wheel
-    const ImGuiIO &io = ImGui::GetIO();
-    const float dt = std::min(io.DeltaTime, 0.05f);
-    const ImVec2 min = ImGui::GetCursorScreenPos(), max(min.x + width, min.y + height);
-    const float centerY = (min.y + max.y) / 2;
-
-    const auto turnTo = [&](float row) {
-        drum.target = row;
-        drum.pull = Drum::kBriskPull;
-    };
-    if (selected != drum.chosen)   // chosen from outside (a new device): turn to it
-        turnTo(float(selected));
-
-    ImGui::InvisibleButton(id, ImVec2(width, height));
-    const bool hovered = ImGui::IsItemHovered();
-    if (ImGui::IsItemActivated()) {
-        drum.dragging = true;
-        drum.dragged = false;
-        drum.velocity = 0;
-        drum.pressedAt = io.MousePos.y;
-    }
-    if (drum.dragging && ImGui::IsItemActive()) {
-        // Dragging turns it under the mouse; the speed of the last 50 ms carries on when let go.
-        const float rows = io.MouseDelta.y / rowHeight;
-        drum.position = std::clamp(drum.position - rows, -0.4f, count - 0.6f);
-        if (dt > 0)
-            drum.velocity += (-rows / dt - drum.velocity) * (1 - std::exp(-dt / 0.05f));
-        drum.dragged |= std::abs(io.MousePos.y - drum.pressedAt) > 4;
-    }
-    if (ImGui::IsItemDeactivated()) {
-        drum.dragging = false;
-        if (drum.dragged) {   // let go: aim for the row it would coast to
-            drum.pull = std::abs(drum.velocity) > 2 ? Drum::kFlingPull : Drum::kBriskPull;
-            drum.target = std::round(drum.position + drum.velocity / drum.pull);
-        } else {               // a click: turn to the row under the mouse
-            const float s = std::clamp((io.MousePos.y - centerY) / radius, -0.99f, 0.99f);
-            turnTo(std::round(drum.position + std::asin(s) * radius / rowHeight));
-            drum.velocity = 0;
-        }
-    }
-    if (hovered && io.MouseWheel != 0)
-        turnTo(std::round(drum.target) - io.MouseWheel);
-    if (hovered && ImGui::IsKeyPressed(ImGuiKey_UpArrow))
-        turnTo(std::round(drum.target) - 1);
-    if (hovered && ImGui::IsKeyPressed(ImGuiKey_DownArrow))
-        turnTo(std::round(drum.target) + 1);
-
-    // Everything but a drag is one motion: a critically damped spring toward the target, solved
-    // exactly so that it's the same at any frame rate. Its speed never jumps, and a fling, aimed at
-    // where it would coast to, slows down evenly from the moment it's let go until it rests on a row.
-    if (!drum.dragging) {
-        drum.target = std::clamp(drum.target, 0.0f, float(count - 1));
-        const float offset = drum.position - drum.target;
-        const float carried = (drum.velocity + drum.pull * offset) * dt, decay = std::exp(-drum.pull * dt);
-        drum.velocity = (drum.velocity - drum.pull * carried) * decay;
-        drum.position = drum.target + (offset + carried) * decay;
-        if (std::abs(drum.position - drum.target) < 0.002f && std::abs(drum.velocity) < 0.02f) {
-            drum.position = drum.target;
-            drum.velocity = 0;
-        }
-    }
-    selected = std::clamp(int(std::lround(drum.position)), 0, count - 1);
-    drum.chosen = selected;
-
-    // The wheel: a dark well, the selection band, then the rows on the cylinder.
-    ImDrawList *draw = ImGui::GetWindowDrawList();
-    const float rounding = ImGui::GetFontSize() * 0.6f;
-    draw->AddRectFilled(min, max, IM_COL32(22, 24, 28, 255), rounding);
-    const ImVec2 bandMin(min.x + 6, centerY - rowHeight / 2), bandMax(max.x - 6, centerY + rowHeight / 2);
-    draw->AddRectFilled(bandMin, bandMax, IM_COL32(74, 143, 250, 38), rounding * 0.6f);
-    draw->AddLine(ImVec2(bandMin.x, bandMin.y), ImVec2(bandMax.x, bandMin.y), IM_COL32(255, 255, 255, 40));
-    draw->AddLine(ImVec2(bandMin.x, bandMax.y), ImVec2(bandMax.x, bandMax.y), IM_COL32(255, 255, 255, 40));
-    draw->PushClipRect(min, max, true);
-    const float pad = ImGui::GetFontSize() * 1.1f;
-    // Rows glide between pixels while it turns (snapped, they'd crawl in visible steps as it slows
-    // down), and sit sharply on a pixel at rest.
-    const bool moving = drum.Moving();
-    const auto pixel = [&](float y) { return moving ? y : std::floor(y); };
-    for (int i = 0; i < count; i++) {
-        const float angle = (i - drum.position) * rowHeight / radius;   // around the cylinder
-        if (std::abs(angle) > 1.5f)
-            continue;
-        const float facing = std::cos(angle);   // 1 facing you, toward 0 at the top and bottom
-        const float y = centerY + radius * std::sin(angle);
-        const bool center = i == selected;
-        const int alpha = int(255 * std::pow(facing, 2.0f));
-        const float size = font->FontSize * (0.72f + 0.28f * facing);
-        const ImVec2 labelSize = font->CalcTextSizeA(size, FLT_MAX, 0, rows[i].label.c_str());
-        const ImU32 ink = center ? IM_COL32(255, 255, 255, alpha) : IM_COL32(170, 174, 182, alpha);
-        draw->AddText(font, size, ImVec2(min.x + pad * 1.6f, pixel(y - labelSize.y / 2)), ink, rows[i].label.c_str());
-        const ImVec2 detailSize = ImGui::CalcTextSize(rows[i].detail.c_str());
-        draw->AddText(ImVec2(max.x - pad - detailSize.x, pixel(y - detailSize.y / 2)),
-                      IM_COL32(140, 144, 152, int(alpha * 0.85f)), rows[i].detail.c_str());
-        if (rows[i].tested)
-            draw->AddCircleFilled(ImVec2(min.x + pad * 0.8f, y), size * 0.14f,
-                                  IM_COL32(89, 204, 115, alpha));
-    }
-    draw->PopClipRect();
-    // The cylinder's edges fade into the well.
-    const float fade = height * 0.28f;
-    const ImU32 well = IM_COL32(22, 24, 28, 255), clear = IM_COL32(22, 24, 28, 0);
-    draw->AddRectFilledMultiColor(ImVec2(min.x, min.y + rounding), ImVec2(max.x, min.y + fade), well, well, clear, clear);
-    draw->AddRectFilledMultiColor(ImVec2(min.x, max.y - fade), ImVec2(max.x, max.y - rounding), clear, clear, well, well);
-    if (hovered)
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    if (count > 1 && hovered)
-        ImGui::SetItemTooltip("Scroll, drag or click to choose. A green dot marks a version tested to run well.");
-}
+void OpenAppLog();   // below, with the window
 
 // ---- The app ---------------------------------------------------------------------------------
 
@@ -507,6 +295,9 @@ public:
     App() {
         settings_.Load();
         Reload();
+        if (!MissingDataDir().empty())
+            error_ = "The data folder " + PathText(MissingDataDir()) + " can't be reached, so its devices aren't listed. Connect its drive and "
+                     "start the app again, or choose another folder in Settings.";
     }
 
     ~App() {
@@ -522,12 +313,18 @@ public:
             StartDevice(*device);
     }
     bool Finished() const { return finished_; }
-    bool Busy() const { return !sessions_.empty() || animating_; }   // something on screen keeps changing
-    void ShowAddDevice(const std::string &productType = "") {   // the grid, or one device's versions
+    bool Busy() const { return !sessions_.empty() || animating_ || g_moving; }   // something on screen keeps changing
+    // Shows Add Device: from the start, or one kind of device ("iPad"), or one model's versions ("iPad2,1").
+    void ShowAddDevice(const std::string &product = "") {
         page_ = Page::AddDevice;
-        if (!productType.empty())
-            ChooseProduct(productType);
+        family_ = product;
+        choosingVersion_ = false;
+        if (product.find(',') != std::string::npos)
+            ChooseProduct(product);
     }
+    void ShowSettings() { page_ = Page::Settings; }     // for tests
+    void ShowHelp() { page_ = Page::Help; }             // for tests
+    void AskDataFolder(const fs::path &folder);
     bool Fullscreen() const { return fullscreen_; }    // the window should cover its monitor
     void EnterFullscreen() {                           // shows the selected device fullscreen, if it runs
         fullscreen_ = true;
@@ -559,7 +356,8 @@ public:
     }
 
 private:
-    enum class Page { Device, AddDevice, Settings };
+    enum class Page { Device, AddDevice, Settings, Help };
+    enum class Ask { Nothing, Rename, Erase, Delete };   // an alert about a device
 
     void Reload();
     Device *Selected();
@@ -569,7 +367,16 @@ private:
     void Launch(const Device &device, const SessionOptions &options);
     void UpdateSessions();
 
+    void MenuBar(Session *shown);
+    void Toolbar();
+    void Banner(std::string &text, bool bad);
     void Sidebar();
+    void WelcomePage();
+    void StopDevice(Session &session);
+    void TogglePause(Session &session);
+    void OpenFolder(const fs::path &folder);
+    void AskAbout(const Device &device, Ask what);
+    void DeviceAlerts();
     void DevicePage(Device &device);
     void StoppedDeviceView(Device &device);
     void RunningDeviceView(Device &device, Session &session);
@@ -584,7 +391,8 @@ private:
     void ReleaseHeldInput();
     void FullscreenView(Session &session);
     void FullscreenControls(Session &session);
-    void Controls(Session &session);
+    void DeviceBar(Session &session);
+    void KeyboardRow(Session &session);
     void KeyboardBadge();
     void ToggleControlsMode();
     void ControlEditor(const Device &device, Layout &layout, ImVec2 origin, ImVec2 size);
@@ -595,15 +403,19 @@ private:
     void SendKeys(Session &session);
     void SaveScreenshot(Session &session);
     void ToggleRecording(Session &session);
-    float ToolbarWidth(const Session &session) const;
     void Rotate(const Device &device);
     Orientation OrientationOf(const Device &device) {
         auto found = orientations_.find(device.id);
         return found != orientations_.end() ? found->second : Orientation::Portrait;
     }
     void SettingsPage();
+    void PickDataFolder();
+    void UseDataFolder(const fs::path &folder);
+    void DataFolderAlerts();
+    void HelpPage();
     void AddDevicePage();
     void PreparationProgress();
+    void FamilyPicker();
     void DeviceGrid();
     void LightTouchImports();
     void VersionPicker();
@@ -640,6 +452,10 @@ private:
     std::string error_, notice_;
     bool closing_ = false, finished_ = false;
     std::string forceOffId_;   // the device whose "Force power off?" alert is showing, if any
+    Ask ask_ = Ask::Nothing;   // the alert that's showing about...
+    std::string askDevice_;    // ...this device
+    fs::path newDataFolder_;   // the data folder the user picked, while its alert is showing
+    std::unique_ptr<DataMove> dataMove_;                 // moving the data to a new folder
     bool animating_ = false;                             // this frame shows motion, so the next must follow at once
 
     // Input state for the device on screen.
@@ -651,6 +467,8 @@ private:
     Motion motion_;
     std::map<std::string, Orientation> orientations_;    // turned devices, by id (each start is portrait)
     std::string typeText_, renameText_;
+    float slide_ = 0;                                    // how far a stopped device's slider is pushed (0 to 1)
+    float slideFrom_ = 0;                                // where on the knob the mouse took it (x)
 
     // What the input above was held for (WatchHeldInput).
     std::string heldDevice_;
@@ -675,6 +493,7 @@ private:
     double controlsShownAt_ = 0;   // ImGui::GetTime() of the last mouse activity
 
     // Save states (snapshot.h).
+    bool openSavePopup_ = false;                         // open the Save popup on this frame
     std::string slotsFor_;                               // the device whose list is open, if any
     std::vector<SaveState> slots_;                       // ...and its slots
     std::map<std::string, Texture> slotPictures_;        // their thumbnails, while the list is open
@@ -685,9 +504,10 @@ private:
     std::string toast_;                                  // a short message over everything
     double toastUntil_ = 0;
 
-    // The Add Device page: a grid of devices, then the chosen one's versions on a wheel.
+    // The Add Device page: iPhone, iPod touch or iPad, then the model, then its versions on a wheel.
     std::unique_ptr<Preparation> preparation_;
-    bool choosingVersion_ = false;                       // past the grid
+    std::string family_;                                 // "iPhone", "iPod" or "iPad"; empty: not chosen yet
+    bool choosingVersion_ = false;                       // past the models
     Drum drum_;                                          // the version wheel
     std::string chosenProduct_ = "iPod3,1", chosenFirmware_ = "n18ap-8C148";
     std::string newName_;
@@ -804,6 +624,8 @@ void App::UpdateSessions() {
 }
 
 void App::RequestClose() {
+    if (dataMove_)
+        return;   // its alert can cancel it
     if (sessions_.empty()) {
         finished_ = true;
         return;
@@ -815,7 +637,7 @@ void App::RequestClose() {
 
 void App::Frame() {
     UpdateSessions();
-    animating_ = false;
+    animating_ = g_moving = false;
 
     // Fullscreen shows the device on screen: F11 toggles it, Esc leaves it, and it ends with the device.
     Device *shownDevice = page_ == Page::Device ? Selected() : nullptr;
@@ -844,6 +666,7 @@ void App::Frame() {
         return;
     }
 
+    MenuBar(shown);
     const ImGuiViewport *viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->WorkPos);
     ImGui::SetNextWindowSize(viewport->WorkSize);
@@ -855,261 +678,452 @@ void App::Frame() {
 
     Sidebar();
     ImGui::SameLine(0, 0);
-    ImGui::BeginChild("content", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (!error_.empty()) {
-        ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-        ImGui::TextWrapped("%s", error_.c_str());
-        ImGui::PopStyleColor();
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Dismiss"))
-            error_.clear();
-        ImGui::Separator();
-    }
-    if (!notice_.empty()) {
-        ImGui::TextColored(kGood, "%s", notice_.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("OK"))
-            notice_.clear();
-        ImGui::Separator();
-    }
-    if (page_ == Page::Settings) {
+    ImGui::BeginChild("content", ImVec2(0, 0), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    Toolbar();
+    Banner(error_, true);
+    Banner(notice_, false);
+    const ImVec2 at = ImGui::GetCursorScreenPos(), left = ImGui::GetContentRegionAvail();
+    Pinstripes(ImGui::GetWindowDrawList(), at, ImVec2(at.x + left.x, at.y + left.y));
+    if (page_ == Page::Settings)
         SettingsPage();
-    } else if (page_ == Page::AddDevice) {
+    else if (page_ == Page::Help)
+        HelpPage();
+    else if (page_ == Page::AddDevice)
         AddDevicePage();
-    } else if (Device *device = Selected()) {
+    else if (Device *device = Selected())
         DevicePage(*device);
-    } else {
-        ImGui::Dummy(ImVec2(0, 40));
-        ImGui::TextUnformatted("No devices yet.");
-        DimText("Add one: pick a device and an iOS version, and it's prepared from Apple's firmware for you.");
-        if (ImGui::Button("Add a device"))
-            page_ = Page::AddDevice;
-    }
+    else
+        WelcomePage();
     ImGui::EndChild();
+
     if (closing_)
         ClosingOverlay();
+    else if (dataMove_ || !newDataFolder_.empty())
+        DataFolderAlerts();
     else if (!forceOffId_.empty())
         ForceOffOverlay();
+    else if (ask_ != Ask::Nothing)
+        DeviceAlerts();
     else
         SaveStateOverlays();
     ImGui::End();
     Toast();
 }
 
+// ---- The frame around the pages --------------------------------------------------------------
+
+// A page's body: padded, scrolling, and no wider than reads well (0: as wide as the window).
+void BeginPage(const char *id, float widest = 0) {
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float spare = widest > 0 ? (ImGui::GetContentRegionAvail().x - widest) / 2 : 0;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(std::max(spare, style.WindowPadding.x), style.WindowPadding.y));
+    ImGui::BeginChild(id, ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
+}
+
+void EndPage() { ImGui::EndChild(); }
+
+// Asks iOS to shut down, or, while it's already doing that, whether to force the device off.
+void App::StopDevice(Session &session) {
+    if (session.Stopping())
+        forceOffId_ = session.GetDevice().id;
+    else
+        session.Stop();
+}
+
+void App::OpenFolder(const fs::path &folder) { ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
+
+void App::MenuBar(Session *shown) {
+    if (!ImGui::BeginMainMenuBar())
+        return;
+    Device *device = Selected();
+    Session *session = device ? SessionFor(*device) : nullptr;
+    const bool ready = shown && (shown->state == "running" || shown->state == "paused") && !shown->saving;
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("Add a Device..."))
+            ShowAddDevice();
+        if (ImGui::MenuItem("Settings"))
+            page_ = Page::Settings;
+        if (ImGui::MenuItem("Open the Data Folder"))
+            OpenFolder(DataDir());
+        ImGui::Separator();
+        if (ImGui::MenuItem("Exit"))
+            RequestClose();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Machine")) {
+        if (session ? ImGui::MenuItem(session->Stopping() ? "Force Power Off..." : "Shut Down") : ImGui::MenuItem("Start", nullptr, false, device)) {
+            page_ = Page::Device;
+            session ? StopDevice(*session) : StartDevice(*device);
+        }
+        if (ImGui::MenuItem("Pause", nullptr, shown && shown->paused, ready))
+            TogglePause(*shown);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Save State...", settings_.Shortcut("F5").c_str(), false, ready))
+            openSavePopup_ = true;
+        if (ImGui::MenuItem("Load State...", settings_.Shortcut("F9").c_str(), false, device))
+            OpenSlots(*device);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Take a Screenshot", nullptr, false, ready))
+            SaveScreenshot(*shown);
+        if (ImGui::MenuItem("Record the Screen", nullptr, shown && shown->recording, ready))
+            ToggleRecording(*shown);
+        ImGui::Separator();
+        if (ImGui::MenuItem("Rename...", nullptr, false, device && !session))
+            AskAbout(*device, Ask::Rename);
+        if (ImGui::MenuItem("Erase...", nullptr, false, device && !session))
+            AskAbout(*device, Ask::Erase);
+        if (ImGui::MenuItem("Delete...", nullptr, false, device && !session))
+            AskAbout(*device, Ask::Delete);
+        if (ImGui::MenuItem("Show Its Folder", nullptr, false, device))
+            OpenFolder(device->dir);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Rotate", settings_.Shortcut("R").c_str(), false, shown))
+            Rotate(shown->GetDevice());
+        if (ImGui::MenuItem("Fullscreen", "F11", false, shown))
+            EnterFullscreen();
+        if (ImGui::MenuItem("Developer Tools", nullptr, settings_.devTools)) {
+            settings_.devTools = !settings_.devTools;
+            settings_.Save();
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Controls and Shortcuts"))
+            page_ = Page::Help;
+        ImGui::EndMenu();
+    }
+    ImGui::EndMainMenuBar();
+}
+
+// The colour icons over the page. The ones after the line act on the device selected in the sidebar.
+void App::Toolbar() {
+    Device *device = Selected();
+    Session *session = device ? SessionFor(*device) : nullptr;
+    BeginToolbar();
+    if (ToolbarButton("new", "New", "Add a device: pick a model and an iOS version."))
+        ShowAddDevice();
+    if (ToolbarButton("settings", "Settings", "Internet, sound, keyboard and the data folder."))
+        page_ = Page::Settings;
+    ToolbarSeparator();
+    if (!session) {
+        if (ToolbarButton("start", "Start", device ? "Start " + device->name + "." : "Add a device first.", device)) {
+            page_ = Page::Device;
+            StartDevice(*device);
+        }
+    } else if (session->Stopping()) {
+        if (ToolbarButton("stop", "Power Off", "It's shutting down. If it's stuck, click to force the device off."))
+            StopDevice(*session);
+    } else if (ToolbarButton("stop", "Shut Down", "iOS stops cleanly, like sliding to power off.")) {
+        StopDevice(*session);
+    }
+    if (ToolbarButton("states", "States", "Save states: carry on from a moment saved earlier (" + settings_.Shortcut("F9") + " loads the quick save).", device))
+        OpenSlots(*device);
+    if (ToolbarButton("folder", "Folder", "Show the device's folder.", device))
+        OpenFolder(device->dir);
+    EndToolbar();
+}
+
+// A message across the page, until it's dismissed. Nothing when `text` is empty.
+void App::Banner(std::string &text, bool bad) {
+    if (text.empty())
+        return;
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x, button = ButtonWidth("Dismiss");
+    const float wrap = std::max(em * 8, width - button - em * 3.2f);
+    const ImVec2 start = ImGui::GetCursorScreenPos(), size = ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap);
+    const float height = std::floor(size.y + em * 0.9f);
+    const ImVec2 end(start.x + width, start.y + height);
+    GradientRect(draw, start, end, bad ? IM_COL32(255, 236, 232, 255) : IM_COL32(255, 253, 222, 255), bad ? IM_COL32(255, 214, 207, 255) : IM_COL32(255, 246, 184, 255));
+    draw->AddLine(ImVec2(start.x, end.y - 1), ImVec2(end.x, end.y - 1), IM_COL32(150, 140, 110, 255));
+    draw->AddCircleFilled(ImVec2(start.x + em, start.y + height / 2), em * 0.32f, ImGui::GetColorU32(bad ? kBad : kGood));
+    draw->AddText(ImGui::GetFont(), em, ImVec2(start.x + em * 1.8f, start.y + em * 0.42f), ImGui::GetColorU32(kInk), text.c_str(), nullptr, wrap);
+    ImGui::SetCursorScreenPos(ImVec2(end.x - button - em * 0.4f, start.y + (height - em * 1.15f) / 2));
+    ImGui::PushID(bad);
+    const bool dismissed = SmallButton("Dismiss");
+    ImGui::PopID();
+    EndBar(start, width, height);
+    if (dismissed)
+        text.clear();
+}
+
+// A device with its lock screen (skin.h), fitted into `area` at `at`.
+void DrawDevice(ImDrawList *draw, const std::string &board, const std::string &version, ImVec2 at, ImVec2 area, const std::string &slider = "") {
+    Skin *skin = Skin::For(board);
+    if (!skin)
+        return;
+    const SkinLayout layout = skin->Fit(at, area, Orientation::Portrait);
+    skin->Draw(draw, layout, [](int) { return false; }, -1, false);
+    DrawLockScreen(draw, layout.screenMin, layout.screenMax, version, slider);
+    skin->DrawGlare(draw, layout);
+}
+
+std::string StateText(const Session *session) {
+    if (!session)
+        return "Powered off";
+    if (session->saving)
+        return "Saving";
+    const std::string &state = session->state;
+    return state == "running" ? "Running" : state == "paused" ? "Paused" : state == "stopping" ? "Shutting down" : state == "loading" ? "Loading" : "Starting";
+}
+
+// The devices, as VirtualBox lists its machines: a picture, the name, what it runs and its state.
 void App::Sidebar() {
-    const float width = ImGui::GetFontSize() * 16;   // about 270 pixels at 100% scaling
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.09f, 0.10f, 0.12f, 1));
-    ImGui::BeginChild("sidebar", ImVec2(width, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
-    ImGui::TextColored(kAccent, "iOS Emulator");
-    ImGui::Spacing();
-    DimText("DEVICES");
+    const float em = ImGui::GetFontSize(), width = std::floor(em * 16);   // about 270 pixels at 100% scaling
+    ImGui::BeginChild("sidebar", ImVec2(width, 0));
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const ImVec2 corner = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+    draw->AddRectFilled(corner, ImVec2(corner.x + size.x, corner.y + size.y), IM_COL32(186, 190, 197, 255));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0));
     for (const auto &device : devices_) {
         ImGui::PushID(device.id.c_str());
-        const bool selected = page_ == Page::Device && device.id == settings_.selected;
-        Session *session = SessionFor(device);
-        const ImVec2 rowSize(0, ImGui::GetTextLineHeight() * 2 + 8);
-        if (ImGui::Selectable("##row", selected, 0, rowSize)) {
+        const bool selected = device.id == settings_.selected;
+        const Session *session = SessionFor(device);
+        const float height = std::floor(em * 4.1f);
+        if (ImGui::InvisibleButton("row", ImVec2(ImGui::GetContentRegionAvail().x, height))) {
             settings_.selected = device.id;
             page_ = Page::Device;
             settings_.Save();
         }
-        const ImVec2 rowMin = ImGui::GetItemRectMin();
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        draw->AddText(ImVec2(rowMin.x + 6, rowMin.y + 3), ImGui::GetColorU32(ImGuiCol_Text), device.name.c_str());
-        std::string detail = device.Product() + "  iOS " + device.Version();
-        draw->AddText(ImVec2(rowMin.x + 6, rowMin.y + 5 + ImGui::GetTextLineHeight()), ImGui::GetColorU32(kDim),
-                      detail.c_str());
-        if (session) {   // a dot for running devices
-            const float r = 4;
-            draw->AddCircleFilled(ImVec2(ImGui::GetItemRectMax().x - 12, rowMin.y + 10 + r),
-                                  r, ImGui::GetColorU32(session->state == "running" ? kGood : kWarn));
+        const ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+        if (selected) {   // brighter while its page is the one showing
+            const bool here = page_ == Page::Device;
+            GradientRect(draw, min, max, here ? IM_COL32(128, 204, 255, 255) : IM_COL32(156, 190, 218, 255), here ? IM_COL32(46, 158, 242, 255) : IM_COL32(118, 160, 196, 255));
+            draw->AddLine(min, ImVec2(max.x, min.y), here ? IM_COL32(190, 230, 255, 255) : IM_COL32(190, 212, 230, 255));
+        } else if (ImGui::IsItemHovered()) {
+            draw->AddRectFilled(min, max, IM_COL32(255, 255, 255, 60));
         }
+        draw->AddLine(ImVec2(min.x, max.y - 1), ImVec2(max.x, max.y - 1), selected ? IM_COL32(24, 104, 176, 255) : IM_COL32(164, 169, 178, 255));
+
+        DrawDevice(draw, device.board, device.Version(), ImVec2(min.x + em * 0.3f, min.y + em * 0.25f), ImVec2(em * 3.0f, height - em * 0.5f));
+        const ImU32 ink = selected ? IM_COL32_WHITE : IM_COL32(32, 36, 44, 255), faint = selected ? IM_COL32(236, 246, 255, 255) : IM_COL32(74, 80, 92, 255);
+        const ImU32 emboss = selected ? IM_COL32(0, 60, 120, 130) : 0;
+        const float x = min.x + em * 3.6f, detailSize = std::floor(em * 0.88f);
+        draw->PushClipRect(min, ImVec2(max.x - em * 0.4f, max.y), true);
+        PutText(draw, g_boldFont, em, ImVec2(x, min.y + em * 0.45f), ink, device.name, emboss, true);
+        PutText(draw, nullptr, detailSize, ImVec2(x, min.y + em * 1.6f), faint, device.Product() + ", iOS " + device.Version());
+        PutText(draw, nullptr, detailSize, ImVec2(x + em * 1.0f, min.y + em * 2.7f), faint, StateText(session));
+        draw->PopClipRect();
+        const ImVec2 mark(x + em * 0.36f, min.y + em * 2.7f + detailSize * 0.52f);   // a green arrow, or a red square when it's off
+        const float r = em * 0.32f;
+        if (session)
+            draw->AddTriangleFilled(ImVec2(mark.x - r, mark.y - r * 1.1f), ImVec2(mark.x + r * 1.1f, mark.y), ImVec2(mark.x - r, mark.y + r * 1.1f),
+                                    session->state == "running" ? IM_COL32(60, 150, 10, 255) : IM_COL32(230, 140, 10, 255));
+        else
+            draw->AddRectFilled(ImVec2(mark.x - r * 0.9f, mark.y - r * 0.9f), ImVec2(mark.x + r * 0.9f, mark.y + r * 0.9f), IM_COL32(196, 44, 32, 255), 2);
         ImGui::PopID();
     }
-    ImGui::Spacing();
-    if (ImGui::Button("+  Add a device", ImVec2(-1, 0)))
-        page_ = Page::AddDevice;
-    ImGui::SetCursorPosY(ImGui::GetWindowHeight() - ImGui::GetFrameHeightWithSpacing() - 8);
-    if (ImGui::Button("Settings", ImVec2(-1, 0)))
-        page_ = Page::Settings;
+    ImGui::PopStyleVar();
+    if (devices_.empty()) {
+        ImGui::Dummy(ImVec2(0, em * 0.5f));
+        CenterRow(ImGui::CalcTextSize("No devices yet").x);
+        DimText("No devices yet");
+    }
+    draw->AddLine(ImVec2(corner.x + size.x - 1, corner.y), ImVec2(corner.x + size.x - 1, corner.y + size.y), IM_COL32(128, 134, 144, 255));
     ImGui::EndChild();
-    ImGui::PopStyleColor();
 }
+
+// What the window says while the library is empty.
+void App::WelcomePage() {
+    NavBar("iOS Emulator");
+    BeginPage("welcome");
+    const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x, height = ImGui::GetContentRegionAvail().y;
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float art = std::min(width * 0.45f, height * 0.75f);   // three generations, side by side
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float right = at.x + width - art;
+    DrawDevice(draw, "m68ap", "1.0", ImVec2(right, at.y + art * 0.22f), ImVec2(art * 0.42f, art * 0.72f));
+    DrawDevice(draw, "n78ap", "9.3.5", ImVec2(right + art * 0.58f, at.y + art * 0.22f), ImVec2(art * 0.42f, art * 0.74f));
+    DrawDevice(draw, "n90ap", "4.2.1", ImVec2(right + art * 0.22f, at.y + art * 0.04f), ImVec2(art * 0.56f, art * 0.96f));
+    ImGui::BeginChild("text", ImVec2(width - art - em, 0));
+    ImGui::PushFont(g_boldFont, ImGui::GetStyle().FontSizeBase * 1.4f);
+    ImGui::TextWrapped("Welcome to iOS Emulator!");
+    ImGui::PopFont();
+    ImGui::Spacing();
+    ImGui::TextWrapped("The left part of the window will list your devices. It's empty now, because you haven't added any.");
+    ImGui::Spacing();
+    ImGui::TextWrapped("To add one, choose an iPhone, iPod touch or iPad and a version of iOS. Its firmware is downloaded from Apple and prepared for you, "
+                       "with Cydia if you like.");
+    ImGui::Spacing();
+    if (Button("Add a Device", ImVec2(em * 14, em * 2.6f), Look::Primary))
+        ShowAddDevice();
+    ImGui::EndChild();
+    EndPage();
+}
+
+// ---- The selected device ---------------------------------------------------------------------
 
 void App::DevicePage(Device &device) {
     Session *session = SessionFor(device);
-    ImGui::Text("%s", device.name.c_str());
-    ImGui::SameLine();
-    DimText(device.Product() + ", iOS " + device.Version());
-    if (device.Jailbroken()) {
-        ImGui::SameLine();
-        ImGui::TextColored(kAccent, "[jailbroken]");
-        Tooltip("Prepared with Cydia, apt, bash and the AFC2 root file service.");
-    }
+    std::string detail = device.Product() + ", iOS " + device.Version() + (device.Jailbroken() ? ", jailbroken" : "");
     if (session) {
-        ImGui::SameLine();
-        const bool running = session->state == "running";
-        ImGui::TextColored(running ? kGood : kWarn, "%s", session->saving ? "saving" : session->state.c_str());
+        detail += "  \xE2\x80\xA2  " + StateText(session);
         if (session->recording) {
             const int seconds = int((NowNs() - session->recordingSince) / 1'000'000'000);
-            ImGui::SameLine();
-            ImGui::TextColored(kBad, "recording %d:%02d", seconds / 60, seconds % 60);
+            char time[32];
+            snprintf(time, sizeof time, ", recording %d:%02d", seconds / 60, seconds % 60);
+            detail += time;
         }
     }
-    ImGui::Separator();
+    NavBar(device.name, detail);
     if (session)
         RunningDeviceView(device, *session);
     else
         StoppedDeviceView(device);
 }
 
-// A stopped device: its picture with the screen off (its Sleep/Wake button starts it), Start, and
-// the Manage buttons.
+// A stopped device: its picture at its lock screen, where sliding to start (or the Sleep/Wake button)
+// starts it, and beside it Start, what it is, how it will start, and what can be done with it.
 void App::StoppedDeviceView(Device &device) {
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float below = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetTextLineHeightWithSpacing() * 2 +
-                        style.ItemSpacing.y * 2 + (device.Dirty() ? ImGui::GetTextLineHeightWithSpacing() * 2 : 0);
-    ImGui::Spacing();
-    DeviceView(device, nullptr, ImVec2(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - below));
+    BeginPage("stopped");
+    const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
+    ImGui::BeginChild("art", ImVec2(std::floor(width * 0.48f), 0), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    DeviceView(device, nullptr, ImGui::GetContentRegionAvail());
+    ImGui::EndChild();
+    ImGui::SameLine(0, em);
 
-    if (device.Dirty()) {
-        const char *warning = "Last time this device stopped without shutting iOS down. iOS will check its storage "
-                              "as it starts.";
-        CenterRow(std::min(ImGui::CalcTextSize(warning).x, ImGui::GetContentRegionAvail().x));
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kWarn, "%s", warning);
-        ImGui::PopTextWrapPos();
-    }
-    const char *internet = settings_.internet ? "with internet" : "without internet (change it in Settings)";
-    const float startWidth = ImGui::GetFontSize() * 9;
-    CenterRow(startWidth);
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.78f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.50f, 0.88f, 1));
-    if (ImGui::Button("Start", ImVec2(startWidth, 0)))
+    ImGui::BeginChild("details");
+    if (Button("Start", ImVec2(ImGui::GetContentRegionAvail().x, em * 2.7f), Look::Primary))
         StartDevice(device);
-    ImGui::PopStyleColor(2);
-    Tooltip("Or press the device's Sleep/Wake button.");
-    CenterRow(ImGui::CalcTextSize(internet).x);
-    DimText(internet);
-
+    Tooltip("Or slide the slider on the device, or press its Sleep/Wake button.");
     ImGui::Spacing();
-    const float manageWidth = ButtonWidth("Save states...") + ButtonWidth("Rename") + ButtonWidth("Erase...") +
-                              ButtonWidth("Delete...") + ButtonWidth("Open folder") + style.ItemSpacing.x * 4;
-    CenterRow(manageWidth);
-    if (ImGui::Button("Save states..."))
+    if (device.Dirty()) {
+        BeginCard("dirty");
+        WrappedText("Last time, this device stopped without shutting iOS down. iOS will check its storage as it starts.", kWarn);
+        EndList();
+    }
+    Heading("General");
+    BeginList("general");
+    if (LinkRow("Name", device.name, "Rename this device."))
+        AskAbout(device, Ask::Rename);
+    InfoRow("Model", device.Product());
+    InfoRow("Software", "iOS " + device.Version() + " (" + device.build + ")");
+    InfoRow("Jailbroken", device.Jailbroken() ? "Yes, with Cydia" : "No");
+    EndList();
+    Heading("When a device starts");
+    BeginList("session");
+    bool changed = SwitchRow("Internet", settings_.internet, "iOS can reach the internet through your connection.");
+    changed |= SwitchRow("Web proxy", settings_.webProxy, kWebProxyTip);
+    bool sound = !settings_.muted;
+    if (SwitchRow("Sound", sound)) {
+        settings_.muted = !sound;
+        changed = true;
+    }
+    EndList();
+    Footer("These are for every device, and you can switch them while one runs.");
+    if (changed)
+        settings_.Save();
+    Heading("Manage");
+    BeginList("manage");
+    if (LinkRow("Save states", "", "Carry on from a saved state (" + settings_.Shortcut("F9") + " loads the quick save)."))
         OpenSlots(device);
-    Tooltip(("Carry on from a saved state (" + settings_.Shortcut("F9") + " loads the quick save).").c_str());
-    ImGui::SameLine();
-    if (ImGui::Button("Rename")) {
-        renameText_ = device.name;
-        ImGui::OpenPopup("Rename");
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Erase..."))
-        ImGui::OpenPopup("Erase");
-    Tooltip("Back to the freshly prepared system: deletes apps, settings and files added since, and its save states.");
-    ImGui::SameLine();
-    if (ImGui::Button("Delete..."))
-        ImGui::OpenPopup("Delete");
-    ImGui::SameLine();
-    if (ImGui::Button("Open folder"))
-        ShellExecuteW(nullptr, L"open", device.dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-
-    if (ImGui::BeginPopupModal("Rename", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::SetKeyboardFocusHere();
-        bool done = ImGui::InputText("Name", &renameText_, ImGuiInputTextFlags_EnterReturnsTrue);
-        if (ImGui::Button("Save") || done) {
-            RenameDevice(device, renameText_);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    if (ImGui::BeginPopupModal("Erase", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Erase %s? Everything added since it was prepared is removed, and so are its save states.",
-                    device.name.c_str());
-        if (ImGui::Button("Erase")) {
-            EraseDevice(device);
-            notice_ = device.name + " was erased.";
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    if (ImGui::BeginPopupModal("Delete", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Delete %s and all of its data?", device.name.c_str());
-        if (ImGui::Button("Delete")) {
-            DeleteDevice(device);
-            settings_.selected.clear();
-            ImGui::CloseCurrentPopup();
-            ImGui::EndPopup();
-            Reload();   // `device` no longer exists after this
-            return;
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
-            ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
+    if (LinkRow("Erase", "", "Back to the freshly prepared system: deletes apps, settings and files added since, and its save states."))
+        AskAbout(device, Ask::Erase);
+    if (LinkRow("Delete this device", "", "Deletes the device and everything on it.", true))
+        AskAbout(device, Ask::Delete);
+    EndList();
+    ImGui::EndChild();
+    EndPage();
 }
 
-// A running device: its picture with the live screen and the toolbar under it, and the developer
-// tools beside it when they're shown (the tab at the device's right edge shows and hides them).
+void App::AskAbout(const Device &device, Ask what) {
+    ask_ = what;
+    askDevice_ = device.id;
+    renameText_ = device.name;
+}
+
+// The alerts behind Rename, Erase and Delete.
+void App::DeviceAlerts() {
+    const auto found = std::find_if(devices_.begin(), devices_.end(), [&](const Device &d) { return d.id == askDevice_; });
+    if (found == devices_.end() || SessionFor(*found)) {
+        ask_ = Ask::Nothing;
+        return;
+    }
+    Device &device = *found;
+    const char *title = ask_ == Ask::Rename ? "Rename Device" : ask_ == Ask::Erase ? "Erase Device?" : "Delete Device?";
+    if (!ImGui::IsPopupOpen(title))
+        ImGui::OpenPopup(title);
+    if (!BeginAlert(title))
+        return;
+    bool ok = false;
+    if (ask_ == Ask::Rename) {
+        ok = AlertInput("##name", renameText_);
+    } else if (ask_ == Ask::Erase) {
+        AlertText("Everything added to " + device.name + " since it was prepared is removed, and so are its save states.");
+    } else {
+        AlertText(device.name + " and all of its data will be deleted.");
+    }
+    const Look look = ask_ == Ask::Rename ? Look::Primary : Look::Danger;
+    const int clicked = AlertButtons({{"Cancel", Look::Glass}, {ask_ == Ask::Rename ? "Rename" : ask_ == Ask::Erase ? "Erase" : "Delete", look}});
+    ok |= clicked == 1;
+    if (ok || clicked == 0 || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        ImGui::CloseCurrentPopup();
+        const Ask what = ask_;
+        ask_ = Ask::Nothing;
+        try {
+            if (ok && what == Ask::Rename) {
+                RenameDevice(device, renameText_);
+            } else if (ok && what == Ask::Erase) {
+                EraseDevice(device);
+                notice_ = device.name + " was erased.";
+            } else if (ok) {
+                DeleteDevice(device);
+                settings_.selected.clear();
+                Reload();   // `device` no longer exists after this
+            }
+        } catch (const std::exception &e) {
+            error_ = e.what();
+        }
+    }
+    EndAlert();
+}
+
+// A running device: its picture with the live screen, the keyboard's row under it, and the developer
+// tools beside it when they're shown (the tab at the device's right edge shows and hides them). The
+// black bar along the bottom has everything else.
 void App::RunningDeviceView(Device &device, Session &session) {
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float padding = ImGui::GetStyle().WindowPadding.x * 2;
-    const float column = settings_.devTools ? std::max(avail * 0.46f, ToolbarWidth(session) + padding) : avail;
+    const ImVec2 bar(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + ImGui::GetContentRegionAvail().y - BottomBarHeight());
+    ImGui::BeginChild("running", ImVec2(0, -BottomBarHeight()), ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    const float avail = ImGui::GetContentRegionAvail().x, em = ImGui::GetFontSize();
+    const float column = settings_.devTools ? std::max(avail * 0.46f, em * 25) : avail;
     ImGui::BeginChild("device", ImVec2(column, 0), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    const float tab = ImGui::GetFontSize() * 1.6f;
-    const float controls = ImGui::GetFrameHeightWithSpacing() * 2 + ImGui::GetStyle().ItemSpacing.y + 4;
+    const float tab = em * 1.6f, controls = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     const ImVec2 area(ImGui::GetContentRegionAvail().x - tab - 6, ImGui::GetContentRegionAvail().y - controls);
     DeviceView(device, &session, area);
     DevToolsTab(ImVec2(origin.x + area.x + 6, origin.y), area.y);
     ImGui::SetCursorScreenPos(ImVec2(origin.x, origin.y + area.y + ImGui::GetStyle().ItemSpacing.y));
-    Controls(session);
+    KeyboardRow(session);
     ImGui::EndChild();
     if (settings_.devTools) {
         ImGui::SameLine();
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(1, 1, 1, 1));
         ImGui::BeginChild("developer", ImVec2(0, 0), ImGuiChildFlags_Borders);
+        ImGui::PopStyleColor();
         DeveloperPanel(device, session);
         ImGui::EndChild();
     }
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(bar);
+    DeviceBar(session);
     HardwareKeys(session);
 }
 
 // The developer tools' tab: a slim, tall button at `at`, centred in `height`.
 void App::DevToolsTab(ImVec2 at, float height) {
     const float width = ImGui::GetFontSize() * 1.6f, tall = std::min(height, ImGui::GetFontSize() * 7);
-    const ImVec2 min(at.x, at.y + (height - tall) / 2), max(min.x + width, min.y + tall);
+    const ImVec2 min(at.x, at.y + (height - tall) / 2);
     ImGui::SetCursorScreenPos(min);
-    if (ImGui::InvisibleButton("devtools", ImVec2(width, tall))) {
+    const char *arrow = settings_.devTools ? icon::kRight : icon::kLeft;
+    const std::string label = g_icons ? std::string(icon::kCode) + "\n" + arrow + "##devtools" : settings_.devTools ? ">##devtools" : "<##devtools";
+    if (Button(label.c_str(), ImVec2(width, tall))) {
         settings_.devTools = !settings_.devTools;
         settings_.Save();
     }
-    Tooltip(settings_.devTools ? "Hide the developer tools" : "Show the developer tools: device info, files, apps, "
-                                                               "terminal, logs and SSH");
-    ImDrawList *draw = ImGui::GetWindowDrawList();
-    const bool hovered = ImGui::IsItemHovered(), active = ImGui::IsItemActive();
-    draw->AddRectFilled(min, max, ImGui::GetColorU32(active ? ImGuiCol_ButtonActive : hovered ? ImGuiCol_ButtonHovered
-                                                                                               : ImGuiCol_Button),
-                        width / 2);
-    const ImU32 ink = ImGui::GetColorU32(ImGuiCol_Text);
-    const float cx = (min.x + max.x) / 2, cy = (min.y + max.y) / 2;
-    if (g_icons) {   // the code icon, with an arrow pointing where the panel goes
-        const char *arrow = settings_.devTools ? icon::kRight : icon::kLeft;
-        const ImVec2 a = ImGui::CalcTextSize(icon::kCode), b = ImGui::CalcTextSize(arrow);
-        draw->AddText(ImVec2(cx - a.x / 2, cy - a.y - 4), ink, icon::kCode);
-        draw->AddText(ImVec2(cx - b.x / 2, cy + 4), ink, arrow);
-    } else {         // a drawn chevron
-        const float s = width * 0.18f, d = settings_.devTools ? s : -s;
-        const ImVec2 chevron[] = {ImVec2(cx - d / 2, cy - s), ImVec2(cx + d / 2, cy), ImVec2(cx - d / 2, cy + s)};
-        draw->AddPolyline(chevron, 3, ink, 0, 2);
-    }
+    Tooltip(settings_.devTools ? "Hide the developer tools" : "Show the developer tools: device info, files, apps, terminal, logs and SSH");
 }
 
 // Fits a rectangle of `aspect` (width over height) into the area at `origin`, centred.
@@ -1121,7 +1135,8 @@ void FitRect(ImVec2 origin, ImVec2 area, float aspect, ImVec2 &min, ImVec2 &max)
 
 // The device as it looks, fitted into `area` at the cursor: its picture (skin.h), the screen (the
 // running iOS, or the glass of a stopped device), and its buttons, which work like the real ones:
-// held while the mouse button is. A stopped device's Sleep/Wake button starts it.
+// held while the mouse button is. A stopped device is at its lock screen, and sliding its slider or
+// pressing Sleep/Wake starts it.
 void App::DeviceView(Device &device, Session *session, ImVec2 area) {
     const ImVec2 origin = ImGui::GetCursorScreenPos();
     area = ImVec2(std::max(area.x, 40.0f), std::max(area.y, 40.0f));
@@ -1182,10 +1197,30 @@ void App::DeviceView(Device &device, Session *session, ImVec2 area) {
     if (skin)
         skin->Draw(draw, layout, [&](int button) { return down.count(button) > 0; }, hovered);
     const ImVec2 screenSize(layout.screenMax.x - layout.screenMin.x, layout.screenMax.y - layout.screenMin.y);
-    if (session)
+    if (session) {
         DrawScreen(*session, layout.screenMin, screenSize, orientation);
-    else if (!skin)
-        draw->AddRectFilled(layout.screenMin, layout.screenMax, IM_COL32(6, 6, 8, 255));
+    } else {
+        ImVec2 knobMin, knobMax;
+        float travel;
+        LockSlider(layout.screenMin, layout.screenMax, knobMin, knobMax, travel);
+        ImGui::SetCursorScreenPos(ImVec2(knobMin.x + slide_ * travel, knobMin.y));
+        ImGui::InvisibleButton("slider", ImVec2(knobMax.x - knobMin.x, knobMax.y - knobMin.y));
+        if (ImGui::IsItemHovered() || ImGui::IsItemActive())
+            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        const float mouse = ImGui::GetIO().MousePos.x;
+        if (ImGui::IsItemActivated())
+            slideFrom_ = mouse - slide_ * travel;
+        if ((ImGui::IsItemActive() || ImGui::IsItemDeactivated()) && ImGui::IsMousePosValid())   // a quick flick moves and lets go at once
+            slide_ = std::clamp((mouse - slideFrom_) / travel, 0.0f, 1.0f);
+        if (!ImGui::IsItemActive() && slide_ > 0) {   // let go: it starts at the end, and slides back from anywhere else
+            const bool start = slide_ > 0.97f;
+            slide_ = start ? 0 : std::max(0.0f, slide_ - std::min(ImGui::GetIO().DeltaTime, 0.05f) * 5);
+            animating_ = true;
+            if (start)
+                StartDevice(device);
+        }
+        DrawLockScreen(draw, layout.screenMin, layout.screenMax, device.Version(), "slide to start", slide_);
+    }
     if (skin)
         skin->DrawGlare(draw, layout);
 
@@ -1577,14 +1612,14 @@ void DrawVolumeIcon(ImDrawList *draw, ImVec2 c, float r, ImU32 ink, bool up) {
 void DrawHomeIcon(ImDrawList *draw, ImVec2 c, float r, ImU32 ink) {
     const float width = r * 0.08f, half = r * 0.24f;
     draw->AddCircle(c, r * 0.62f, ink, 0, width);
-    draw->AddRect(ImVec2(c.x - half, c.y - half), ImVec2(c.x + half, c.y + half), ink, half * 0.4f, 0, width);
+    draw->AddRect(ImVec2(c.x - half, c.y - half), ImVec2(c.x + half, c.y + half), ink, half * 0.4f, width);
 }
 
 // Sleep/Wake: the power symbol, a circle open at the top with a line through the gap.
 void DrawPowerIcon(ImDrawList *draw, ImVec2 c, float r, ImU32 ink) {
     const float width = r * 0.11f, radius = r * 0.40f, pi = 3.14159265f, gap = 0.75f;
     draw->PathArcTo(c, radius, -pi / 2 + gap, 3 * pi / 2 - gap, 32);
-    draw->PathStroke(ink, 0, width);
+    draw->PathStroke(ink, width);
     draw->AddLine(ImVec2(c.x, c.y - radius * 1.25f), ImVec2(c.x, c.y - radius * 0.2f), ink, width);
 }
 
@@ -1593,7 +1628,7 @@ void DrawRotateIcon(ImDrawList *draw, ImVec2 c, float r, ImU32 ink) {
     const float width = r * 0.10f, radius = r * 0.38f, pi = 3.14159265f;
     const float from = -pi * 0.35f, to = pi * 1.15f;
     draw->PathArcTo(c, radius, from, to, 32);
-    draw->PathStroke(ink, 0, width);
+    draw->PathStroke(ink, width);
     // the arrowhead at the arc's end, pointing along it
     const ImVec2 tip(c.x + std::cos(to) * radius, c.y + std::sin(to) * radius);
     const ImVec2 along(-std::sin(to), std::cos(to)), out(std::cos(to), std::sin(to));
@@ -1610,7 +1645,7 @@ void DrawExitFullscreenIcon(ImDrawList *draw, ImVec2 c, float r, ImU32 ink) {
         for (float sy : {-1.0f, 1.0f}) {
             const ImVec2 corner[] = {ImVec2(c.x + sx * outer, c.y + sy * inner), ImVec2(c.x + sx * inner, c.y + sy * inner),
                                      ImVec2(c.x + sx * inner, c.y + sy * outer)};
-            draw->AddPolyline(corner, 3, ink, 0, width);
+            draw->AddPolyline(corner, 3, ink, width);
         }
 }
 
@@ -1793,130 +1828,89 @@ void App::SendKeys(Session &session) {
     }
 }
 
-// The width of the toolbar's row: its buttons, in four groups with a gap between them.
-float App::ToolbarWidth(const Session &session) const {
-    const ImGuiStyle &style = ImGui::GetStyle();
-    std::vector<const char *> names = {"Rotate", session.paused ? "Resume" : "Pause", "Screenshot", "Record", "Fullscreen",
-                                       "Save state", "Load state", "Sound", "Internet", "Web proxy", "Stop"};
-    const int groups = 4;
-    float width = style.ItemSpacing.x * 2 * (groups - 1) + style.ItemSpacing.x * (names.size() - groups);
-    for (const char *name : names)
-        width += IconButtonWidth(name);
-    return width;
+void App::TogglePause(Session &session) {
+    session.paused = !session.paused;   // at once: no finger may start once the engine has stopped
+    session.Send({{"cmd", "pause"}, {"paused", session.paused}});
 }
 
-// The toolbar under the device: Rotate, Pause, Screenshot, Record, Fullscreen | Save state, Load state
-// | Sound, Internet, Web proxy | Stop. Under it is the keyboard's row: its mode, Edit controls, and the
-// box for typing into iOS (or, in the editor, the buttons that add controls). The hardware buttons are
-// on the device itself.
-void App::Controls(Session &session) {
+// The black bar along the bottom: Rotate, Pause, Screenshot, Record, Fullscreen, Save, Load, Sound,
+// Internet and Proxy. The hardware buttons are on the device itself, and Shut Down is in the toolbar.
+void App::DeviceBar(Session &session) {
     const bool ready = (session.state == "running" || session.state == "paused") && !session.saving;
-    const ImGuiStyle &style = ImGui::GetStyle();
-    const float gap = style.ItemSpacing.x * 2;   // between the groups
-    const char *mark = "(!)";
-    const char *pauseName = session.paused ? "Resume" : "Pause";
-    float width = ToolbarWidth(session);
-    if (session.proxyError)
-        width += ImGui::CalcTextSize(mark).x + style.ItemSpacing.x;
-    CenterRow(width);
-
     const bool accelerometer = session.capabilities & QEMU_IOS_CAP_ACCEL;
     const bool landscape = OrientationOf(session.GetDevice()) == Orientation::Landscape;
-    if (IconButton(icon::kRotate, "Rotate",
+    BeginBottomBar(10);
+    if (BottomItem(icon::kRotate, "Rotate",
                    std::string(landscape ? "Back to portrait" : "Turn to landscape") + " (" + settings_.Shortcut("R") + ")" +
                        (accelerometer ? "" : ". This device has no accelerometer, so iOS itself doesn't turn."),
                    landscape))
         Rotate(session.GetDevice());
-    ImGui::SameLine();
     ImGui::BeginDisabled(!ready);
-    if (IconButton(session.paused ? icon::kPlay : icon::kPause, pauseName, pauseName, session.paused)) {
-        session.paused = !session.paused;   // at once: no finger may start once the engine has stopped
-        session.Send({{"cmd", "pause"}, {"paused", session.paused}});
-    }
-    ImGui::SameLine();
-    if (IconButton(icon::kCamera, "Screenshot", "Save a screenshot to Pictures\\iOS-Emulator"))
+    if (BottomItem(session.paused ? icon::kPlay : icon::kPause, session.paused ? "Resume" : "Pause", "", session.paused))
+        TogglePause(session);
+    if (BottomItem(icon::kCamera, "Screenshot", "Save a screenshot to Pictures\\iOS-Emulator"))
         SaveScreenshot(session);
-    ImGui::SameLine();
-    if (IconButton(icon::kRecord, "Record",
-                   session.recording ? "Stop recording and save the video"
-                                     : "Record the screen and sound to a video in Videos\\iOS-Emulator",
-                   false, session.recording ? &kBad : nullptr))
+    const ImVec4 red(1.0f, 0.32f, 0.28f, 1), orange(1.0f, 0.68f, 0.2f, 1);
+    if (BottomItem(icon::kRecord, "Record", session.recording ? "Stop recording and save the video" : "Record the screen and sound to a video in Videos\\iOS-Emulator",
+                   session.recording, session.recording ? &red : nullptr))
         ToggleRecording(session);
     ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (IconButton(icon::kFullscreen, "Fullscreen", "Only the screen, on the whole monitor (F11). F11 or Esc leaves it."))
+    if (BottomItem(icon::kFullscreen, "Fullscreen", "Only the screen, on the whole monitor (F11). F11 or Esc leaves it."))
         EnterFullscreen();
 
-    ImGui::SameLine(0, gap);
     ImGui::BeginDisabled(!ready);
-    if (IconButton(icon::kSave, "Save state",
-                   "Save the device as it is now, to carry on from there later. " + settings_.Shortcut("F5") +
-                       " saves over the quick save."))
-        ImGui::OpenPopup("Save state");
+    openSavePopup_ |= BottomItem(icon::kSave, "Save",
+                                 "Save the device as it is now, to carry on from there later. " + settings_.Shortcut("F5") + " saves over the quick save.");
     ImGui::EndDisabled();
-    SaveStatePopup(session);
-    ImGui::SameLine();
-    if (IconButton(icon::kLoad, "Load state",
-                   "Carry on from a saved state. " + settings_.Shortcut("F9") + " loads the quick save."))
+    if (BottomItem(icon::kLoad, "Load", "Carry on from a saved state. " + settings_.Shortcut("F9") + " loads the quick save."))
         OpenSlots(session.GetDevice());
 
-    ImGui::SameLine(0, gap);
-    if (IconButton(session.muted ? icon::kMute : icon::kVolume, "Sound", session.muted ? "Sound is off" : "Sound is on",
-                   !session.muted)) {
+    if (BottomItem(session.muted ? icon::kMute : icon::kVolume, "Sound", session.muted ? "Sound is off" : "Sound is on", !session.muted)) {
         session.muted = !session.muted;
         session.Send({{"cmd", "mute"}, {"muted", session.muted}});
     }
-    ImGui::SameLine();
     ImGui::BeginDisabled(!ready);
-    if (IconButton(icon::kGlobe, "Internet",
-                   std::string("Internet is ") + (session.internet ? "on" : "off") +
-                       ": lets iOS reach the internet through your connection (Cydia needs it).",
+    if (BottomItem(icon::kGlobe, "Internet",
+                   std::string("Internet is ") + (session.internet ? "on" : "off") + ": lets iOS reach the internet through your connection (Cydia needs it).",
                    session.internet)) {
         session.internet = !session.internet;
         session.Send({{"cmd", "internet"}, {"on", session.internet}});
     }
-    ImGui::SameLine();
-    const std::string proxyTip = std::string("Web proxy is ") + (session.webProxy ? "on" : "off") + ". " +
-                                 kWebProxyTip + (session.proxyStatus.empty() ? "" : "\n\n" + session.proxyStatus);
-    if (IconButton(icon::kLock, "Web proxy", proxyTip, session.webProxy)) {
+    const std::string proxyTip = std::string("Web proxy is ") + (session.webProxy ? "on" : "off") + ". " + kWebProxyTip +
+                                 (session.proxyStatus.empty() ? "" : "\n\n" + session.proxyStatus);
+    if (BottomItem(icon::kLock, "Proxy", proxyTip, session.webProxy, session.proxyError ? &orange : nullptr)) {
         session.webProxy = !session.webProxy;
         session.Send({{"cmd", "webproxy"}, {"on", session.webProxy}});
     }
     ImGui::EndDisabled();
-    if (session.proxyError) {
-        ImGui::SameLine();
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kWarn, "%s", mark);
-        Tooltip(session.proxyStatus.c_str());
-    }
+    EndBottomBar();
+    if (openSavePopup_)
+        ImGui::OpenPopup("Save state");
+    openSavePopup_ = false;
+    SaveStatePopup(session);
+}
 
-    ImGui::SameLine(0, gap);
-    if (IconButton(icon::kStop, "Stop",
-                   session.Stopping() ? "Shutting down. If it's stuck, click to force the device off."
-                                      : "Shut down: iOS stops cleanly, like sliding to power off.")) {
-        if (session.Stopping())
-            forceOffId_ = session.GetDevice().id;
-        else
-            session.Stop();
-    }
-
+// The row under the device: the keyboard's mode, Edit controls, and the box for typing into iOS (or,
+// in the editor, the buttons that add controls).
+void App::KeyboardRow(Session &session) {
+    const bool ready = (session.state == "running" || session.state == "paused") && !session.saving;
     const char *problemMark = "(!)";
-    const float rowWidth = std::min(ImGui::GetContentRegionAvail().x, std::max(width, ImGui::GetFontSize() * 24));
+    const float rowWidth = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 34);
     CenterRow(rowWidth);
     const float rowStart = ImGui::GetCursorScreenPos().x;
     KeyboardBadge();
     ImGui::SameLine();
     if (editing_) {
         const Device &device = session.GetDevice();
-        if (ImGui::Button("Add Tap"))
+        if (Button("Add Tap"))
             AddControl(device, ControlType::Tap);
         Tooltip("A key that holds one finger on the screen.");
         ImGui::SameLine();
-        if (ImGui::Button("Add Multi-finger tap"))
+        if (Button("Add Multi-finger tap"))
             AddControl(device, ControlType::MultiTap);
         Tooltip("A key that holds several fingers on the screen. Drag each one where you want it.");
         ImGui::SameLine();
-        if (ImGui::Button("Add Joystick"))
+        if (Button("Add Joystick"))
             AddControl(device, ControlType::Joystick);
         Tooltip("Four keys that steer one finger around a ring. It starts on W, A, S and D, taking them from any "
                 "other control here. Right-click it for a controller's D-pad or left stick.");
@@ -1934,7 +1928,7 @@ void App::Controls(Session &session) {
                                           ImGuiInputTextFlags_EnterReturnsTrue);
     Tooltip("Typed into the text field that has focus in iOS, so tap one first.");
     ImGui::SameLine();
-    if ((ImGui::Button("Type") || enter) && !typeText_.empty()) {
+    if ((Button("Type") || enter) && !typeText_.empty()) {
         session.typingProblem.clear();
         session.Send({{"cmd", "type"}, {"text", typeText_}});
         typeText_.clear();
@@ -1943,26 +1937,18 @@ void App::Controls(Session &session) {
     if (!session.typingProblem.empty()) {
         ImGui::SameLine();
         ImGui::TextColored(kWarn, "%s", problemMark);
-        Tooltip(session.typingProblem.c_str());
+        Tooltip(session.typingProblem);
     }
 }
 
 // The keyboard's mode, and Edit controls. The badge turns Controls mode on and off, as F2 does.
 void App::KeyboardBadge() {
     const bool controls = settings_.keyboard == KeyboardMode::Controls;
-    if (controls) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.19f, 0.33f, 0.56f, 1));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.40f, 0.66f, 1));
-    }
-    const bool clicked = ImGui::Button(kKeyboardModes[int(settings_.keyboard)]);
-    if (controls)
-        ImGui::PopStyleColor(2);
-    const std::string tip =
-        controls ? std::string("Keys hold fingers on the screen, and shortcuts take Ctrl. Click or press F2 to go back to ") +
-                       kKeyboardModes[int(settings_.beforeControls)] + "."
-                 : std::string("Click or press F2 for Controls, where keys hold fingers on the screen. Shortcuts and "
-                               "Typing are chosen in Settings.");
-    Tooltip(tip.c_str());
+    const bool clicked = Button(kKeyboardModes[int(settings_.keyboard)], ImVec2(0, 0), controls ? Look::Blue : Look::Plain);
+    Tooltip(controls ? std::string("Keys hold fingers on the screen, and shortcuts take Ctrl. Click or press F2 to go back to ") +
+                           kKeyboardModes[int(settings_.beforeControls)] + "."
+                     : std::string("Click or press F2 for Controls, where keys hold fingers on the screen. Shortcuts and "
+                                   "Typing are chosen in Settings."));
     if (clicked)
         ToggleControlsMode();
     ImGui::SameLine();
@@ -2039,7 +2025,7 @@ void App::ControlEditor(const Device &device, Layout &layout, ImVec2 origin, ImV
         if (joystick && (resizingControl_ == index || std::abs(fromCentre - radius) <= reach))
             grip(kRimGrip, io.MousePos, ImVec2(reach * 2, reach * 2));
         ImGui::PopID();
-        DrawControl(draw, control, spots, origin.y, size.x, spots.front(), hot ? kAccent : ImVec4(1, 1, 1, 1), 1);
+        DrawControl(draw, control, spots, origin.y, size.x, spots.front(), hot ? ImVec4(0.40f, 0.72f, 1, 1) : ImVec4(1, 1, 1, 1), 1);
     }
 
     if (openPopup_)
@@ -2109,7 +2095,7 @@ void App::ControlPopup(const Device &device, std::vector<Control> &controls) {
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s: %s", joystick ? kDirections[slot] : "Key", key == ImGuiKey_None ? "none" : KeyLabel(key).c_str());
         ImGui::SameLine(joystick ? ImGui::GetFontSize() * 10 : 0);   // room for "Left: Left stick Left"
-        if (ImGui::Button("Change key")) {
+        if (Button("Change key")) {
             askingKey_ = true;
             keySlot_ = slot;
         }
@@ -2118,7 +2104,7 @@ void App::ControlPopup(const Device &device, std::vector<Control> &controls) {
     if (joystick) {
         // All four keys at once. Like Add Joystick, it takes them from any other control here.
         auto preset = [&](const char *name, const std::array<ImGuiKey, kJoystickKeys> &keys) {
-            if (!ImGui::Button(name))
+            if (!Button(name))
                 return;
             for (ImGuiKey key : keys)
                 ClearKey(controls, key);
@@ -2140,7 +2126,7 @@ void App::ControlPopup(const Device &device, std::vector<Control> &controls) {
         if (ImGui::IsItemDeactivatedAfterEdit())
             SaveKeymap(device);
     }
-    if (ImGui::Button("Delete")) {
+    if (Button("Delete")) {
         controls.erase(controls.begin() + chosenControl_);
         chosenControl_ = -1;
         SaveKeymap(device);
@@ -2211,67 +2197,223 @@ void App::ToggleRecording(Session &session) {
 }
 
 void App::SettingsPage() {
-    ImGui::Text("Settings");
-    ImGui::Separator();
+    NavBar("Settings");
+    BeginPage("settings", ImGui::GetFontSize() * 44);
     bool changed = false;
-    DimText("NEW SESSIONS");
-    changed |= ImGui::Checkbox("Internet", &settings_.internet);
-    Tooltip("Devices start with internet access (you can switch it while one runs).");
-    changed |= ImGui::Checkbox("Web proxy", &settings_.webProxy);
-    Tooltip(kWebProxyTip);
-    changed |= ImGui::Checkbox("Headphones plugged in", &settings_.headphones);
-    Tooltip("iOS plays through the headphone jack: stereo, without the speaker's EQ (a little faster).");
-    changed |= ImGui::Checkbox("Start muted", &settings_.muted);
-    ImGui::Spacing();
-    DimText("DISPLAY AND CONTROLS");
-    changed |= ImGui::Checkbox("Smooth scaling", &settings_.smooth);
-    changed |= ImGui::Checkbox("Arrow keys tilt the device", &settings_.tilt);
-    const char *const modeTips[] = {
-        "The keys are the hardware shortcuts listed below.",
-        "What you type while a device is on screen goes into the text field that has focus in iOS (characters, "
-        "Backspace and Enter). The shortcuts then take Ctrl (Ctrl+H for Home, and so on).",
+
+    Heading("When a device starts");
+    BeginList("sessions");
+    changed |= SwitchRow("Internet", settings_.internet, "Devices start with internet access (you can switch it while one runs).");
+    changed |= SwitchRow("Web proxy", settings_.webProxy, kWebProxyTip);
+    changed |= SwitchRow("Headphones plugged in", settings_.headphones, "iOS plays through the headphone jack: stereo, without the speaker's EQ (a little faster).");
+    changed |= SwitchRow("Muted", settings_.muted);
+    EndList();
+
+    Heading("Keyboard");
+    const char *const modeNotes[] = {
+        "The keys are the hardware shortcuts: H is Home, P is Sleep/Wake, and so on (see Help).",
+        "What you type while a device is on screen goes into the text field that has focus in iOS. The shortcuts "
+        "then take Ctrl (Ctrl+H for Home, and so on).",
         "Keys hold fingers on the screen, wherever you placed them with Edit controls under the device. The "
         "shortcuts then take Ctrl. F2 turns this mode on and off.",
     };
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Keyboard");
-    for (int mode = 0; mode < int(std::size(kKeyboardModes)); mode++) {
-        ImGui::SameLine();
-        if (ImGui::RadioButton(kKeyboardModes[mode], settings_.keyboard == KeyboardMode(mode))) {
-            settings_.SetKeyboard(KeyboardMode(mode));
-            changed = true;
-        }
-        Tooltip(modeTips[mode]);
+    int mode = int(settings_.keyboard);
+    if (Segmented("mode", {std::begin(kKeyboardModes), std::end(kKeyboardModes)}, mode)) {
+        settings_.SetKeyboard(KeyboardMode(mode));
+        changed = true;
     }
-    changed |= ImGui::Checkbox("Show controls", &settings_.showControls);
-    Tooltip("In Controls mode, faint labels on the screen show which key is where.");
+    Footer(modeNotes[mode]);
+    BeginList("keyboard");
+    changed |= SwitchRow("Arrow keys tilt the device", settings_.tilt);
+    changed |= SwitchRow("Show controls on the screen", settings_.showControls, "In Controls mode, faint labels on the screen show which key is where.");
+    EndList();
+
+    Heading("Display");
+    BeginList("display");
+    changed |= SwitchRow("Smooth scaling", settings_.smooth, "Off, the screen's pixels stay sharp.");
+    EndList();
     if (changed)
         settings_.Save();
 
-    ImGui::Spacing();
-    DimText("CONTROLS");
-    ImGui::BulletText("Click and drag on the screen to touch. Hold Alt while dragging to pinch or rotate, or Shift to swipe with four fingers.");
-    ImGui::BulletText("The device's buttons work: click Home, Sleep/Wake or the volume keys (hold them as on the real one).");
-    if (settings_.ShortcutsTakeCtrl()) {
-        ImGui::BulletText(settings_.keyboard == KeyboardMode::Typing
-                              ? "What you type goes to iOS while a device is on screen."
-                              : "Keys hold fingers on the screen, as placed with Edit controls under the device.");
-        ImGui::BulletText("Ctrl+H: Home, Ctrl+P: Sleep/Wake, Ctrl with + and -: volume, Ctrl+R: rotate, "
-                          "Ctrl with the arrow keys: tilt.");
-    } else {
-        ImGui::BulletText("H: Home, P: Sleep/Wake, + and -: volume, R: rotate, arrow keys: tilt.");
-        ImGui::BulletText("Type text into iOS with the box under the device.");
-    }
-    ImGui::BulletText("%s", (settings_.Shortcut("F5") + ": quick save. " + settings_.Shortcut("F9") + ": quick load.").c_str());
-    ImGui::BulletText("F2: Controls mode on and off. F11: fullscreen. F11 or Esc leaves it.");
-    ImGui::Spacing();
-    DimText("FOLDERS");
-    ImGui::Text("Data: %s", PathText(DataDir()).c_str());
-    ImGui::SameLine();
-    if (ImGui::SmallButton("Open"))
-        ShellExecuteW(nullptr, L"open", DataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    ImGui::Text("Resources: %s", PathText(ResourcesDir()).c_str());
+    Heading("Data folder");
+    const bool busy = !sessions_.empty() || preparation_;
+    std::error_code error;
+    const fs::space_info space = fs::space(DataDir(), error);
+    BeginList("data");
+    InfoRow("Location", PathText(DataDir()));
+    if (!error)
+        InfoRow("Free on this drive", FormatBytes(space.available));
+    ImGui::BeginDisabled(busy);
+    if (LinkRow("Change...", "", busy ? "Shut every device down first." : "Keep the devices and downloads in another folder, such as one on a bigger drive."))
+        PickDataFolder();
+    if (DataDir() != HomeDir() && LinkRow("Use the default folder", "", PathText(HomeDir())))
+        AskDataFolder(HomeDir());
+    ImGui::EndDisabled();
+    if (LinkRow("Open"))
+        OpenFolder(DataDir());
+    EndList();
+    Footer(busy ? "Your devices, downloaded firmware and logs are here. It can be changed while no device is running or being prepared."
+                : "Your devices, downloaded firmware and logs are here.");
+    EndPage();
 }
+
+// ---- The data folder -------------------------------------------------------------------------
+
+// Asks for a folder with the standard dialog. Returns an empty path if cancelled.
+fs::path ChooseFolder(const fs::path &current) {
+    fs::path chosen;
+    IFileOpenDialog *dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&dialog))))
+        return chosen;
+    dialog->SetOptions(FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+    dialog->SetTitle(L"Choose the data folder");
+    IShellItem *item = nullptr;
+    if (SUCCEEDED(SHCreateItemFromParsingName(current.c_str(), nullptr, IID_PPV_ARGS(&item)))) {
+        dialog->SetFolder(item);
+        item->Release();
+        item = nullptr;
+    }
+    if (SUCCEEDED(dialog->Show(static_cast<HWND>(ImGui::GetMainViewport()->PlatformHandleRaw))) && SUCCEEDED(dialog->GetResult(&item))) {
+        PWSTR path = nullptr;
+        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)))
+            chosen = path;
+        CoTaskMemFree(path);
+        item->Release();
+    }
+    dialog->Release();
+    return chosen;
+}
+
+void App::PickDataFolder() {
+    const fs::path picked = ChooseFolder(DataDir());
+    if (!picked.empty())
+        AskDataFolder(DataFolderFor(picked));
+}
+
+// Goes over to `folder`, or asks first (DataFolderAlerts) if there are devices or downloads in it or
+// in the one used now.
+void App::AskDataFolder(const fs::path &folder) {
+    std::error_code error;
+    if (fs::equivalent(folder, DataDir(), error)) {
+        ShowToast("That's the data folder already");
+        return;
+    }
+    const std::string problem = DataFolderProblem(folder);
+    if (!problem.empty())
+        error_ = problem;
+    else if (HoldsData(folder) || HoldsData(DataDir()))
+        newDataFolder_ = folder;
+    else
+        UseDataFolder(folder);
+}
+
+void App::UseDataFolder(const fs::path &folder) {
+    SetDataDir(folder);
+    settings_.dataFolder = folder == HomeDir() ? "" : PathText(folder);
+    OpenAppLog();
+    Reload();
+    if (!Selected())
+        settings_.selected = devices_.empty() ? "" : devices_[0].id;
+    try {
+        settings_.Save();
+        notice_ = "The data folder is now " + PathText(folder) + ".";
+    } catch (const std::exception &e) {
+        error_ = "The data folder is now " + PathText(folder) + ", but the choice couldn't be saved: " + e.what();
+    }
+}
+
+// Whether to move the data to the new folder, then how the move is going.
+void App::DataFolderAlerts() {
+    if (dataMove_) {
+        const DataMove::Status status = dataMove_->GetStatus();
+        animating_ = true;
+        if (!ImGui::IsPopupOpen("Moving Your Data"))
+            ImGui::OpenPopup("Moving Your Data");
+        if (BeginAlert("Moving Your Data")) {
+            AlertText(status.step);
+            ImGui::ProgressBar(float(status.fraction), ImVec2(-1, 0), "");
+            ImGui::Spacing();
+            if (AlertButtons({{"Cancel", Look::Glass}}) == 0)
+                dataMove_->Cancel();
+            if (status.finished)
+                ImGui::CloseCurrentPopup();
+            EndAlert();
+        }
+        if (status.finished) {
+            const fs::path to = dataMove_->To();
+            dataMove_.reset();
+            if (status.error.empty())
+                UseDataFolder(to);
+            else
+                error_ = "The data folder wasn't changed. " + status.error;
+        }
+        return;
+    }
+
+    const bool taken = HoldsData(newDataFolder_);   // the new folder has devices of its own
+    const char *title = taken ? "Use This Folder's Devices?" : "Move Your Devices?";
+    if (!ImGui::IsPopupOpen(title))
+        ImGui::OpenPopup(title);
+    if (!BeginAlert(title))
+        return;
+    if (taken)
+        AlertText(PathText(newDataFolder_) + "\nalready holds devices or downloads. The app will show those instead, and what you have now stays in its folder.");
+    else
+        AlertText("Your devices and downloads can move to\n" + PathText(newDataFolder_) + "\nor stay where they are, while you start there with an empty library.");
+    const int clicked = taken ? AlertButtons({{"Cancel", Look::Glass}, {"Use It", Look::Primary}})
+                              : AlertButtons({{"Cancel", Look::Glass}, {"Start Empty", Look::Glass}, {"Move", Look::Primary}});
+    if (clicked >= 0 || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        const fs::path folder = std::move(newDataFolder_);
+        newDataFolder_.clear();
+        ImGui::CloseCurrentPopup();
+        if (clicked == 2)
+            dataMove_ = std::make_unique<DataMove>(DataDir(), folder);
+        else if (clicked == 1)
+            UseDataFolder(folder);
+    }
+    EndAlert();
+}
+
+// ---- Help ------------------------------------------------------------------------------------
+
+void App::HelpPage() {
+    NavBar("Help");
+    BeginPage("help", ImGui::GetFontSize() * 44);
+    Heading("Touch");
+    BeginList("touch");
+    InfoRow("Tap, swipe", "Click, drag");
+    InfoRow("Pinch, rotate with two fingers", "Alt + drag");
+    InfoRow("Swipe with four fingers", "Shift + drag");
+    InfoRow("Home, Sleep/Wake, volume", "Click the device's own buttons, or hold them");
+    EndList();
+    Heading("Keys");
+    BeginList("keys");
+    InfoRow("Home", settings_.Shortcut("H"));
+    InfoRow("Sleep/Wake (hold it to power off)", settings_.Shortcut("P"));
+    InfoRow("Volume", settings_.Shortcut("+") + ", " + settings_.Shortcut("-"));
+    InfoRow("Rotate", settings_.Shortcut("R"));
+    InfoRow("Tilt", settings_.Shortcut("arrow keys"));
+    InfoRow("Quick save, quick load", settings_.Shortcut("F5") + ", " + settings_.Shortcut("F9"));
+    InfoRow("Controls mode on and off", "F2");
+    InfoRow("Fullscreen", "F11 (F11 or Esc leaves it)");
+    EndList();
+    Footer(settings_.keyboard == KeyboardMode::Shortcuts ? "Type text into iOS with the box under the device, or choose Typing in Settings to type into it directly."
+           : settings_.keyboard == KeyboardMode::Typing  ? "The keyboard is in Typing mode: what you type goes to iOS while a device is on screen, so the shortcuts take Ctrl."
+                                                         : "The keyboard is in Controls mode: keys hold fingers on the screen, so the shortcuts take Ctrl.");
+    Heading("Installing apps");
+    BeginCard("apps");
+    ImGui::TextWrapped("Drop an .ipa on the window while a device runs, or a .deb if it's jailbroken. The developer tools, behind the tab at the "
+                       "device's right edge, have the rest: files, a terminal, logs and SSH.");
+    EndList();
+    Heading("About");
+    BeginCard("about");
+    ImGui::TextWrapped("iOS Emulator is free software under the GNU GPL, version 2 or later. It's built on LightTouch by Blake Lucas and qemu-ios. "
+                       "It isn't affiliated with Apple.");
+    EndList();
+    EndPage();
+}
+
+// ---- Files and folders -----------------------------------------------------------------------
 
 // Asks for a file with the standard Open dialog. Returns an empty path if cancelled.
 fs::path ChooseFile(const wchar_t *filter) {
@@ -2301,52 +2443,117 @@ std::vector<fs::path> LightTouchDevices(const std::vector<Device> &ours) {
     return found;
 }
 
-// Adding a device: a grid of the devices that can be emulated, then the chosen one's iOS versions
-// on a wheel. A preparation in progress (or just finished) takes over the page.
+// ---- Add Device ------------------------------------------------------------------------------
+
+// A kind of device, as Add Device groups them: the product types that start with `prefix`.
+struct Family {
+    const char *prefix, *name;
+};
+const Family kFamilies[] = {{"iPhone", "iPhone"}, {"iPod", "iPod touch"}, {"iPad", "iPad"}};
+
+// One of the devices in the catalog, with the range of versions it runs.
+struct Product {
+    std::string type, board, first, last;   // "iPhone3,1", "n90ap", "4.0", "7.1.2"
+    int versions = 0;
+};
+
+// A family's devices, oldest first (the catalog's order).
+std::vector<Product> ProductsOf(const std::string &prefix) {
+    std::vector<Product> products;
+    for (const auto &f : Catalog()) {
+        if (f.productType.rfind(prefix, 0) != 0)
+            continue;
+        if (products.empty() || products.back().type != f.productType)
+            products.push_back({f.productType, f.board, f.label});
+        products.back().last = f.label;
+        products.back().versions++;
+    }
+    return products;
+}
+
+std::string Range(const std::string &first, const std::string &last) { return "iOS " + first + (first == last ? "" : " to " + last); }
+
+// A white card that can be clicked, which lifts a little under the mouse. Returns whether it was, and
+// where it's drawn.
+bool Card(const char *id, ImVec2 size, ImVec2 &min, ImVec2 &max) {
+    const bool clicked = ImGui::InvisibleButton(id, size);
+    min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered) {
+        min.y -= 3, max.y -= 3;
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    ImDrawList *draw = ImGui::GetWindowDrawList();
+    const float rounding = ImGui::GetFontSize() * 0.7f;
+    for (int i = 1; i <= (hovered ? 6 : 3); i++)   // its shadow
+        draw->AddRectFilled(ImVec2(min.x - i, min.y), ImVec2(max.x + i, max.y + i + 1), IM_COL32(16, 24, 40, 12), rounding + i);
+    GradientRect(draw, min, max, IM_COL32_WHITE, hovered ? IM_COL32(218, 236, 253, 255) : IM_COL32(240, 243, 247, 255), rounding);
+    draw->AddRect(min, max, hovered ? IM_COL32(86, 150, 214, 255) : IM_COL32(165, 172, 183, 255), rounding, hovered ? 1.5f : 1);
+    return clicked;
+}
+
+// Text centred between two sides.
+void CenterText(ImDrawList *draw, ImFont *font, float size, float left, float right, float y, ImVec4 color, const std::string &text) {
+    PutText(draw, font, size, ImVec2((left + right - TextSize(font, size, text).x) / 2, y), ImGui::ColorConvertFloat4ToU32(color), text);
+}
+
+// Adding a device, in three steps: iPhone, iPod touch or iPad, then the model, then its iOS version on
+// a wheel. A preparation in progress (or just finished) takes over the page.
 void App::AddDevicePage() {
     if (preparation_)
         PreparationProgress();
     else if (choosingVersion_)
         VersionPicker();
-    else
+    else if (!family_.empty())
         DeviceGrid();
+    else
+        FamilyPicker();
 }
 
 void App::PreparationProgress() {
-    FontText(g_titleFont, "Add a device");
-    ImGui::Separator();
-    {
-        const Preparation::Status status = preparation_->GetStatus();
-        const Firmware &firmware = preparation_->Request().firmware;
-        ImGui::Text("Preparing %s, iOS %s%s", firmware.Product().c_str(), firmware.label.c_str(),
-                    preparation_->Request().jailbreak ? " (jailbroken)" : "");
-        ImGui::ProgressBar(float(status.fraction), ImVec2(-1, 0));
-        ImGui::TextWrapped("%s", status.step.c_str());
-        if (!status.finished) {
-            if (ImGui::Button("Cancel"))
-                preparation_->Cancel();
-        } else if (status.failed) {
-            ImGui::PushStyleColor(ImGuiCol_Text, kBad);
-            ImGui::TextWrapped("%s", status.error.c_str());
-            ImGui::PopStyleColor();
-            if (ImGui::Button("Back"))
-                preparation_.reset();
-        } else {
-            preparation_.reset();
-            choosingVersion_ = false;
-            Reload();
-            settings_.selected = status.deviceId;
-            settings_.Save();
-            page_ = Page::Device;
-            notice_ = "The new device is ready. Press Start.";
-        }
+    const Preparation::Status status = preparation_->GetStatus();
+    const Firmware &firmware = preparation_->Request().firmware;
+    const float em = ImGui::GetFontSize();
+    NavBar("Preparing " + firmware.Product());
+    BeginPage("preparing", em * 40);
+    const float art = std::max(em * 8, ImGui::GetContentRegionAvail().y - em * 12);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    DrawDevice(ImGui::GetWindowDrawList(), firmware.board, firmware.version, at, ImVec2(ImGui::GetContentRegionAvail().x, art), "iOS " + firmware.label);
+    ImGui::Dummy(ImVec2(0, art));
+    BeginCard("progress");
+    ImGui::PushFont(g_boldFont, 0);
+    ImGui::Text("%s, iOS %s%s", firmware.Product().c_str(), firmware.label.c_str(), preparation_->Request().jailbreak ? ", jailbroken" : "");
+    ImGui::PopFont();
+    ImGui::ProgressBar(float(status.fraction), ImVec2(-1, 0));
+    WrappedText(status.failed ? status.error : status.step, status.failed ? kBad : kInk);
+    bool done = false;
+    if (!status.finished) {
+        if (Button("Cancel"))
+            preparation_->Cancel();
+    } else if (status.failed) {
+        done = Button("Back");
+    } else {
+        done = true;
+        choosingVersion_ = false;
+        Reload();
+        settings_.selected = status.deviceId;
+        settings_.Save();
+        page_ = Page::Device;
+        notice_ = "The new device is ready. Slide to start it.";
     }
+    EndList();
+    EndPage();
+    if (done)
+        preparation_.reset();   // last, as `firmware` is part of it
 }
 
 // Picks a device on the Add Device page and moves on to its versions, preselecting one that's
 // tested if there is one, else the newest.
 void App::ChooseProduct(const std::string &productType) {
     chosenProduct_ = productType;
+    for (const Family &family : kFamilies)
+        if (productType.rfind(family.prefix, 0) == 0)
+            family_ = family.prefix;
     chosenFirmware_.clear();
     int index = 0, chosenIndex = 0;
     for (const auto &f : Catalog()) {
@@ -2364,81 +2571,86 @@ void App::ChooseProduct(const std::string &productType) {
     localIpsw_.clear();
 }
 
-// The first page of Add Device: every device that can be emulated, as tiles grouped by family.
-void App::DeviceGrid() {
-    FontText(g_titleFont, "Add a device");
-    DimText("Pick the device to emulate. Next, you choose its iOS version.");
-    ImGui::Spacing();
-    ImGui::BeginChild("grid", ImVec2(0, 0));
-
-    // The catalog's devices in its order (oldest first), with the range of versions each runs.
-    struct Product {
-        std::string type, board, first, last;
-        int versions = 0;
-    };
-    std::vector<Product> products;
-    for (const auto &f : Catalog()) {
-        if (products.empty() || products.back().type != f.productType)
-            products.push_back({f.productType, f.board, f.label});
-        products.back().last = f.label;
-        products.back().versions++;
+// The first step of Add Device: a card for each kind of device, with its oldest, middle and newest
+// models.
+void App::FamilyPicker() {
+    NavBar("Add a Device");
+    BeginPage("families", ImGui::GetFontSize() * 64);
+    const float em = ImGui::GetFontSize(), gap = std::floor(em * 1.2f);
+    Heading("What would you like to emulate?");
+    const float width = std::floor((ImGui::GetContentRegionAvail().x - gap * 2) / 3), height = std::floor(std::min(width * 1.32f, em * 27));
+    for (const Family &family : kFamilies) {
+        if (&family != kFamilies)
+            ImGui::SameLine(0, gap);
+        const std::vector<Product> products = ProductsOf(family.prefix);
+        ImVec2 min, max;
+        if (Card(family.prefix, ImVec2(width, height), min, max))
+            family_ = family.prefix;
+        if (products.empty())
+            continue;
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const float art = height - em * 5.6f, top = min.y + em * 0.9f, middle = (min.x + max.x) / 2;
+        const Product &old = products.front(), &between = products[products.size() / 2], &latest = products.back();
+        const bool wide = std::string(family.prefix) == "iPad";
+        const float side = std::min(width * (wide ? 0.44f : 0.36f), art * 0.6f), centre = std::min(width * (wide ? 0.70f : 0.62f), art * 0.8f);
+        DrawDevice(draw, old.board, old.first, ImVec2(min.x + width * 0.05f, top + art * 0.24f), ImVec2(side, art * 0.70f));
+        DrawDevice(draw, latest.board, latest.last, ImVec2(max.x - width * 0.05f - side, top + art * 0.24f), ImVec2(side, art * 0.70f));
+        DrawDevice(draw, between.board, "5.1", ImVec2(middle - centre / 2, top), ImVec2(centre, art));   // they all ran iOS 5
+        std::string newest = old.last;
+        for (const Product &product : products)
+            if (IosOlderThan(newest, product.last))
+                newest = product.last;
+        CenterText(draw, g_boldFont, std::floor(em * 1.45f), min.x, max.x, max.y - em * 4.7f, kInk, family.name);
+        CenterText(draw, nullptr, em, min.x, max.x, max.y - em * 2.9f, kDim, std::to_string(products.size()) + " models");
+        CenterText(draw, nullptr, em, min.x, max.x, max.y - em * 1.7f, kDim, Range(old.first, newest));
     }
-
-    const float tile = std::floor(ImGui::GetFontSize() * 10.5f), tall = std::floor(tile * 1.32f);
-    const float gap = std::floor(ImGui::GetFontSize() * 0.9f);
-    const std::pair<const char *, const char *> families[] = {{"IPHONE", "iPhone"}, {"IPOD TOUCH", "iPod"}, {"IPAD", "iPad"}};
-    for (const auto &[heading, prefix] : families) {
-        DimText(heading);
-        const int perRow = std::max(1, int((ImGui::GetContentRegionAvail().x + gap) / (tile + gap)));
-        int column = 0;
-        for (const Product &product : products) {
-            if (product.type.rfind(prefix, 0) != 0)
-                continue;
-            if (column++ % perRow)
-                ImGui::SameLine(0, gap);
-            ImGui::PushID(product.type.c_str());
-            const bool clicked = ImGui::InvisibleButton("tile", ImVec2(tile, tall));
-            const bool hovered = ImGui::IsItemHovered();
-            ImVec2 min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-            if (hovered) {   // lifts a little under the mouse
-                min.y -= 3, max.y -= 3;
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            }
-            ImDrawList *draw = ImGui::GetWindowDrawList();
-            draw->AddRectFilled(min, max, hovered ? IM_COL32(44, 48, 57, 255) : IM_COL32(34, 37, 43, 255), 12);
-            if (hovered)
-                draw->AddRect(min, max, ImGui::GetColorU32(ImVec4(kAccent.x, kAccent.y, kAccent.z, 0.7f)), 12, 0, 1.5f);
-            const float pad = tile * 0.08f;
-            if (Skin *skin = Skin::For(product.board)) {
-                const SkinLayout layout = skin->Fit(ImVec2(min.x + pad, min.y + pad), ImVec2(tile - 2 * pad, tall * 0.66f),
-                                                    Orientation::Portrait);
-                skin->Draw(draw, layout, [](int) { return false; }, -1, false);
-                skin->DrawGlare(draw, layout);
-            }
-            auto centered = [&](const std::string &text, float y, ImU32 color) {
-                const ImVec2 size = ImGui::CalcTextSize(text.c_str());
-                draw->AddText(ImVec2(std::floor((min.x + max.x - size.x) / 2), y), color, text.c_str());
-            };
-            const float line = ImGui::GetTextLineHeight();
-            centered(ProductName(product.board), min.y + tall * 0.66f + pad * 1.6f, ImGui::GetColorU32(ImGuiCol_Text));
-            centered(product.first == product.last ? "iOS " + product.first : "iOS " + product.first + " to " + product.last,
-                     min.y + tall * 0.66f + pad * 1.6f + line + 2, ImGui::GetColorU32(kDim));
-            centered(std::to_string(product.versions) + (product.versions == 1 ? " version" : " versions"),
-                     min.y + tall * 0.66f + pad * 1.6f + 2 * line + 4, ImGui::GetColorU32(kDim));
-            if (Experimental(product.board)) {   // a tag in the tile's corner
-                const char *tag = "Experimental";
-                const ImVec2 size = ImGui::CalcTextSize(tag), at(min.x + pad * 0.6f, min.y + pad * 0.6f);
-                draw->AddRectFilled(at, ImVec2(at.x + size.x + 10, at.y + size.y + 4), ImGui::GetColorU32(kWarn), 4);
-                draw->AddText(ImVec2(at.x + 5, at.y + 2), IM_COL32(20, 20, 20, 255), tag);
-            }
-            if (clicked)
-                ChooseProduct(product.type);
-            ImGui::PopID();
-        }
-        ImGui::Dummy(ImVec2(0, gap / 2));
-    }
+    ImGui::Dummy(ImVec2(0, gap));
     LightTouchImports();
-    ImGui::EndChild();
+    EndPage();
+}
+
+// The second step: every device of the chosen family, as cards.
+void App::DeviceGrid() {
+    const auto family = std::find_if(std::begin(kFamilies), std::end(kFamilies), [&](const Family &f) { return family_ == f.prefix; });
+    if (NavBar(family->name, "", "Add a Device")) {
+        family_.clear();
+        return;
+    }
+    BeginPage("models");
+    const float em = ImGui::GetFontSize(), gap = std::floor(em * 1.1f);
+    const std::vector<Product> products = ProductsOf(family_);
+    // As many in a row as fit, and centred when there are fewer.
+    const float tile = std::floor(em * 12.2f), tall = std::floor(em * 17.5f), avail = ImGui::GetContentRegionAvail().x;
+    const int perRow = std::max(1, int((avail + gap) / (tile + gap))), columns = std::min(perRow, int(products.size()));
+    const float inset = std::max(0.0f, (avail - columns * (tile + gap) + gap) / 2);
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + inset);
+    Heading("Which " + std::string(family->name) + "?");
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(gap, gap));
+    for (int i = 0; i < int(products.size()); i++) {
+        const Product &product = products[i];
+        if (i % perRow)
+            ImGui::SameLine(0, gap);
+        else
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + inset);
+        ImVec2 min, max;
+        if (Card(product.type.c_str(), ImVec2(tile, tall), min, max))
+            ChooseProduct(product.type);
+        ImDrawList *draw = ImGui::GetWindowDrawList();
+        const float text = max.y - em * 4.2f;
+        DrawDevice(draw, product.board, product.last, ImVec2(min.x + em * 0.8f, min.y + em * 0.7f), ImVec2(tile - em * 1.6f, text - min.y - em * 1.1f));
+        CenterText(draw, g_boldFont, em, min.x, max.x, text, kInk, ProductName(product.board));
+        CenterText(draw, nullptr, std::floor(em * 0.92f), min.x, max.x, text + em * 1.3f, kDim, Range(product.first, product.last));
+        CenterText(draw, nullptr, std::floor(em * 0.92f), min.x, max.x, text + em * 2.45f, kDim, std::to_string(product.versions) + (product.versions == 1 ? " version" : " versions"));
+        if (Experimental(product.board)) {   // a tag in the card's corner
+            const float size = std::floor(em * 0.78f);
+            const ImVec2 words = TextSize(g_boldFont, size, "Experimental"), at(min.x + em * 0.4f, min.y + em * 0.4f), end(at.x + words.x + em * 0.8f, at.y + words.y + em * 0.35f);
+            GradientRect(draw, at, end, IM_COL32(255, 196, 92, 255), IM_COL32(236, 138, 16, 255), em * 0.3f);
+            draw->AddRect(at, end, IM_COL32(160, 88, 0, 255), em * 0.3f);
+            PutText(draw, g_boldFont, size, ImVec2(at.x + em * 0.4f, at.y + em * 0.17f), IM_COL32_WHITE, "Experimental", IM_COL32(120, 60, 0, 160), true);
+        }
+    }
+    ImGui::PopStyleVar();
+    EndPage();
 }
 
 // Devices LightTouch already made can be brought over as they are.
@@ -2446,19 +2658,18 @@ void App::LightTouchImports() {
     const std::vector<fs::path> lightTouch = LightTouchDevices(devices_);
     if (lightTouch.empty())
         return;
-    ImGui::Separator();
-    DimText("FROM LIGHTTOUCH");
+    Heading("From LightTouch");
+    BeginList("lighttouch");
     for (const auto &dir : lightTouch) {
-        ImGui::PushID(PathText(dir).c_str());
-        std::string label = PathText(dir.filename());
+        std::string name = PathText(dir.filename()), detail;
         try {
             Device device = OpenDevice(dir);
-            label = device.name + " (" + device.Product() + ", iOS " + device.Version() + ")";
+            name = device.name;
+            detail = device.Product() + ", iOS " + device.Version();
         } catch (...) {
         }
-        ImGui::TextUnformatted(label.c_str());
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Import")) {
+        ImGui::PushID(PathText(dir).c_str());
+        if (LinkRow(name.c_str(), detail, "Copy this device into the library.")) {
             try {
                 Device device = ImportDevice(dir);
                 Reload();
@@ -2471,121 +2682,91 @@ void App::LightTouchImports() {
         }
         ImGui::PopID();
     }
+    EndList();
 }
 
-// The second page of Add Device: the chosen device, a wheel of its iOS versions, and the options.
+// The last step: the chosen device, a wheel of its iOS versions, and the options.
 void App::VersionPicker() {
     std::vector<const Firmware *> versions;
     for (const auto &f : Catalog())
         if (f.productType == chosenProduct_)
             versions.push_back(&f);
-    if (versions.empty()) {
+    const auto family = std::find_if(std::begin(kFamilies), std::end(kFamilies), [&](const Family &f) { return family_ == f.prefix; });
+    if (versions.empty() || NavBar(ProductName(versions[0]->board), "", family != std::end(kFamilies) ? family->name : "Back")) {
         choosingVersion_ = false;
         return;
     }
-    if (ImGui::Button(g_icons ? (std::string(icon::kLeft) + "  All devices").c_str() : "<  All devices")) {
-        choosingVersion_ = false;
-        return;
-    }
-    ImGui::SameLine();
-    FontText(g_titleFont, ProductName(versions[0]->board));
-    ImGui::Separator();
-
     int index = 0;
     for (size_t i = 0; i < versions.size(); i++)
         if (versions[i]->id == chosenFirmware_)
             index = int(i);
 
-    // Left: the device, with the chosen version on its glass.
-    const float artWidth = std::max(ImGui::GetContentRegionAvail().x * 0.36f, ImGui::GetFontSize() * 13);
-    ImGui::BeginChild("art", ImVec2(artWidth, 0), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    if (Skin *skin = Skin::For(versions[0]->board)) {
-        ImDrawList *draw = ImGui::GetWindowDrawList();
-        const ImVec2 origin = ImGui::GetCursorScreenPos(), area = ImGui::GetContentRegionAvail();
-        const SkinLayout layout = skin->Fit(ImVec2(origin.x + 8, origin.y + 8), ImVec2(area.x - 16, area.y - 16),
-                                            Orientation::Portrait);
-        skin->Draw(draw, layout, [](int) { return false; });
-        const std::string text = "iOS " + versions[index]->label;
-        ImFont *font = g_largeFont ? g_largeFont : ImGui::GetFont();
-        const ImVec2 size = font->CalcTextSizeA(font->FontSize, FLT_MAX, 0, text.c_str());
-        draw->AddText(font, font->FontSize,
-                      ImVec2(std::floor((layout.screenMin.x + layout.screenMax.x - size.x) / 2),
-                             std::floor((layout.screenMin.y + layout.screenMax.y - size.y) / 2)),
-                      IM_COL32(150, 154, 162, 255), text.c_str());
-        skin->DrawGlare(draw, layout);
-    }
+    // Left: the device, at the lock screen of the version on the wheel.
+    BeginPage("versions", ImGui::GetFontSize() * 64);
+    const float em = ImGui::GetFontSize(), width = ImGui::GetContentRegionAvail().x;
+    ImGui::BeginChild("art", ImVec2(std::floor(width * 0.42f), 0), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    DrawDevice(ImGui::GetWindowDrawList(), versions[index]->board, versions[index]->version, ImGui::GetCursorScreenPos(), ImGui::GetContentRegionAvail(),
+               "iOS " + versions[index]->label);
     ImGui::EndChild();
-    ImGui::SameLine();
+    ImGui::SameLine(0, em);
 
     // Right: the wheel, then what the chosen version needs and the options.
-    ImGui::BeginChild("choose", ImVec2(0, 0));
-    DimText("iOS VERSION");
+    ImGui::BeginGroup();
+    ImGui::BeginChild("choose", ImVec2(0, -em * 3.4f));
     std::vector<WheelRow> rows;
     for (const Firmware *f : versions)
         rows.push_back({"iOS " + f->label, f->build, f->Tested()});
-    const float wheelWidth = std::min(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 22);
-    DrumPicker("versions", rows, index, drum_, wheelWidth);
-    animating_ = drum_.Moving();
+    DrumPicker("versions", rows, index, drum_, ImGui::GetContentRegionAvail().x, 5);
+    animating_ |= drum_.Moving();
     const Firmware *firmware = versions[index];
     chosenFirmware_ = firmware->id;
     ImGui::Spacing();
-    ImGui::Text("iOS %s", firmware->label.c_str());
-    ImGui::SameLine();
-    DimText("build " + firmware->build + ", released " + firmware->released);
-    if (Experimental(firmware->board)) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(kWarn, "Experimental: this device is new here.%s",
-                           firmware->status == "experimental" ? " This version has been checked to start."
-                                                              : " This version hasn't been tried: it may not start.");
-        ImGui::PopTextWrapPos();
-    } else if (firmware->Tested())
-        ImGui::TextColored(kGood, "Runs well (tested by LightTouch).");
+    if (Experimental(firmware->board))
+        WrappedText(std::string("Experimental: this device is new here.") + (firmware->status == "experimental" ? " This version has been checked to start."
+                                                                                                                 : " This version hasn't been tried: it may not start."), kWarn);
+    else if (firmware->Tested())
+        WrappedText("Runs well (tested by LightTouch).", kGood);
     else if (firmware->board == "n45ap" || firmware->board == "m68ap")
-        ImGui::TextColored(kWarn, "Experimental: this device currently stops at a white screen after setup.");
+        WrappedText("Experimental: this device currently stops at a white screen after setup.", kWarn);
     else
-        ImGui::TextColored(kWarn, "Not tested yet: it may or may not boot.");
+        WrappedText("Not tested yet: it may or may not boot.", kWarn);
     ImGui::Spacing();
-    if (firmware->storageGb)
-        ImGui::BulletText("Storage: %d GB (the emulated hardware's, the same for every version)", firmware->storageGb);
-    ImGui::BulletText("Download: %s from Apple (or a mirror)", FormatBytes(firmware->bytes).c_str());
-    ImGui::BulletText("Needs about %s free while preparing; the device then takes %s",
-                      FormatBytes(firmware->peakBytes).c_str(), FormatBytes(firmware->preparedBytes).c_str());
-    if (!firmware->sibling.empty())
-        ImGui::BulletText("Also downloads the IPSW of %s (for its data-protection setup)", firmware->sibling.c_str());
-    if (NeedsBootrom(firmware->board))
-        ImGui::BulletText("Also downloads this device's boot ROM");
-
-    ImGui::Spacing();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16);
-    ImGui::InputTextWithHint("Name", firmware->Product().c_str(), &newName_);
 
     const std::string noJailbreak = firmware->JailbreakUnavailable();
     bool jailbreak = jailbreak_ && noJailbreak.empty();
+    BeginList("options");
     ImGui::BeginDisabled(!noJailbreak.empty());
-    if (ImGui::Checkbox("Jailbreak (Cydia, apt, bash, root file access)", &jailbreak))
+    if (SwitchRow("Jailbreak", jailbreak, !noJailbreak.empty() ? noJailbreak : "Adds Cydia, apt, bash and root file access. Their files are downloaded while preparing."))
         jailbreak_ = jailbreak;
     ImGui::EndDisabled();
+    if (LinkRow("Firmware", localIpsw_.empty() ? "Downloaded for you" : PathText(localIpsw_.filename()), "Use an IPSW file you already have."))
+        localIpsw_ = ChooseFile(L"iOS firmware (*.ipsw)\0*.ipsw\0All files\0*.*\0");
+    EndList();
     if (!noJailbreak.empty())
-        DimText(noJailbreak);
-    else if (jailbreak)
-        DimText("Cydia's files are downloaded while preparing. Turn on Internet when you run it.");
-
-    ImGui::Spacing();
-    if (localIpsw_.empty()) {
-        DimText("The IPSW is downloaded for you.");
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Use a file I have..."))
-            localIpsw_ = ChooseFile(L"iOS firmware (*.ipsw)\0*.ipsw\0All files\0*.*\0");
-    } else {
-        ImGui::TextWrapped("IPSW: %s", PathText(localIpsw_).c_str());
-        if (ImGui::SmallButton("Download it instead"))
-            localIpsw_.clear();
-    }
-
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.78f, 1));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.50f, 0.88f, 1));
-    if (ImGui::Button("Prepare", ImVec2(ImGui::GetFontSize() * 9, 0))) {
+        Footer("Jailbreak: " + noJailbreak);
+    BeginCard("name");
+    ImGui::AlignTextToFramePadding();
+    ImGui::PushFont(g_boldFont, 0);
+    ImGui::TextUnformatted("Name");
+    ImGui::PopFont();
+    ImGui::SameLine(0, em);
+    ImGui::SetNextItemWidth(-1);
+    ImGui::InputTextWithHint("##name", firmware->Product().c_str(), &newName_);
+    EndList();
+    BeginList("facts");
+    InfoRow("Released", firmware->released);
+    if (firmware->storageGb)
+        InfoRow("Storage", std::to_string(firmware->storageGb) + " GB");
+    InfoRow("Download", FormatBytes(firmware->bytes));
+    InfoRow("Needed while preparing", FormatBytes(firmware->peakBytes));
+    InfoRow("Takes afterwards", FormatBytes(firmware->preparedBytes));
+    EndList();
+    if (!firmware->sibling.empty())
+        Footer("Also downloads the IPSW of " + firmware->sibling + ", for its data-protection setup.");
+    if (NeedsBootrom(firmware->board))
+        Footer("Also downloads this device's boot ROM.");
+    ImGui::EndChild();
+    if (Button("Prepare", ImVec2(ImGui::GetContentRegionAvail().x, em * 2.7f), Look::Primary)) {
         PrepareRequest request;
         request.firmware = *firmware;
         request.name = newName_;
@@ -2594,8 +2775,8 @@ void App::VersionPicker() {
         preparation_ = std::make_unique<Preparation>(request);
         newName_.clear();
     }
-    ImGui::PopStyleColor(2);
-    ImGui::EndChild();
+    ImGui::EndGroup();
+    EndPage();
 }
 
 // Asks where to save a file with the standard Save dialog. Returns an empty path if cancelled.
@@ -2701,7 +2882,9 @@ void App::InstallDropped(Session &session, const fs::path &file, bool package) {
 void App::DeveloperPanel(Device &device, Session &session) {
     DevPanel &panel = devPanels_[device.id];
     const bool ready = session.state == "running" || session.state == "paused";
+    ImGui::PushFont(g_boldFont, 0);
     ImGui::TextUnformatted("Developer tools");
+    ImGui::PopFont();
     ImGui::SameLine();
     DimText(session.agent == 1 ? "guest tools running" : session.agent == 2 ? "guest tools not answering"
                                                                              : "guest tools starting...");
@@ -2720,17 +2903,17 @@ void App::DeveloperPanel(Device &device, Session &session) {
 
     // Info: what lockdown reports, plus the emulator's own facts.
     if (ImGui::BeginTabItem("Info")) {
-        if (ImGui::Button("Refresh") || panel.TimeToLoad(panel.infoLoaded))
+        if (Button("Refresh") || panel.TimeToLoad(panel.infoLoaded))
             DevRequest(session, {{"cmd", "info"}}, [&panel](const Json &result) {
                 panel.info = result;
                 panel.infoLoaded = true;
             });
         ImGui::SameLine();
-        if (ImGui::Button("Kernel log"))
+        if (Button("Kernel log"))
             ShellExecuteW(nullptr, L"open", L"notepad.exe", (device.State() / "serial.log").c_str(), nullptr, SW_SHOWNORMAL);
         Tooltip("The kernel's serial console output (state\\serial.log).");
         ImGui::SameLine();
-        if (ImGui::Button("Device folder"))
+        if (Button("Device folder"))
             ShellExecuteW(nullptr, L"open", device.dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         if (ImGui::BeginTable("info", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_Resizable)) {
             auto row = [](const std::string &key, const std::string &value) {
@@ -2760,17 +2943,17 @@ void App::DeveloperPanel(Device &device, Session &session) {
         auto open = [&](const std::string &path) { DevListFiles(device.id, path); };
         if (panel.TimeToLoad(panel.filesLoaded))
             open(panel.path);
-        if (ImGui::Button("Up"))
+        if (Button("Up"))
             open(ParentPath(panel.path));
         ImGui::SameLine();
         ImGui::SetNextItemWidth(-ImGui::GetFontSize() * 13);
         if (ImGui::InputText("##path", &panel.path, ImGuiInputTextFlags_EnterReturnsTrue))
             open(panel.path);
         ImGui::SameLine();
-        if (ImGui::Button("Refresh"))
+        if (Button("Refresh"))
             open(panel.path);
         ImGui::SameLine();
-        if (ImGui::Button("Upload...")) {
+        if (Button("Upload...")) {
             fs::path file = ChooseFile(L"All files\0*.*\0");
             if (!file.empty())
                 DevRequest(session, {{"cmd", "files.upload"}, {"from", PathText(file)},
@@ -2778,7 +2961,7 @@ void App::DeveloperPanel(Device &device, Session &session) {
                            [this, id = device.id, path = panel.path](const Json &) { DevListFiles(id, path); });
         }
         ImGui::SameLine();
-        if (ImGui::Button("New folder")) {
+        if (Button("New folder")) {
             panel.newName = "New Folder";
             ImGui::OpenPopup("New folder");
         }
@@ -2807,45 +2990,45 @@ void App::DeveloperPanel(Device &device, Session &session) {
                 if (type == "file")
                     DimText(FormatBytes(entry.value("size", uint64_t(0))));
                 ImGui::TableNextColumn();
-                if (type == "file" && ImGui::SmallButton("Save")) {
+                if (type == "file" && SmallButton("Save")) {
                     fs::path to = ChooseSaveFile(name);
                     if (!to.empty())
                         DevRequest(session, {{"cmd", "files.download"}, {"path", path}, {"to", PathText(to)}},
                                    [this, to](const Json &) { notice_ = "Saved " + PathText(to); });
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Rename")) {
+                if (SmallButton("Rename")) {
                     panel.target = path;
                     panel.newName = name;
                     ImGui::OpenPopup("Rename item");
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Delete")) {
+                if (SmallButton("Delete")) {
                     panel.target = path;
                     ImGui::OpenPopup("Delete item");
                 }
                 if (ImGui::BeginPopupModal("Rename item", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::InputText("New name", &panel.newName);
-                    if (ImGui::Button("Rename")) {
+                    if (Button("Rename")) {
                         DevRequest(session, {{"cmd", "files.rename"}, {"path", panel.target},
                                              {"to", ChildPath(panel.path, panel.newName)}},
                                    [this, id = device.id, folder = panel.path](const Json &) { DevListFiles(id, folder); });
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Cancel"))
+                    if (Button("Cancel"))
                         ImGui::CloseCurrentPopup();
                     ImGui::EndPopup();
                 }
                 if (ImGui::BeginPopupModal("Delete item", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
                     ImGui::Text("Delete %s%s?", panel.target.c_str(), type == "folder" ? " and everything in it" : "");
-                    if (ImGui::Button("Delete")) {
+                    if (Button("Delete")) {
                         DevRequest(session, {{"cmd", "files.delete"}, {"path", panel.target}},
                                    [this, id = device.id, folder = panel.path](const Json &) { DevListFiles(id, folder); });
                         ImGui::CloseCurrentPopup();
                     }
                     ImGui::SameLine();
-                    if (ImGui::Button("Cancel"))
+                    if (Button("Cancel"))
                         ImGui::CloseCurrentPopup();
                     ImGui::EndPopup();
                 }
@@ -2857,13 +3040,13 @@ void App::DeveloperPanel(Device &device, Session &session) {
         }
         if (ImGui::BeginPopupModal("New folder", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
             ImGui::InputText("Name", &panel.newName);
-            if (ImGui::Button("Create")) {
+            if (Button("Create")) {
                 DevRequest(session, {{"cmd", "files.mkdir"}, {"path", ChildPath(panel.path, panel.newName)}},
                            [this, id = device.id, folder = panel.path](const Json &) { DevListFiles(id, folder); });
                 ImGui::CloseCurrentPopup();
             }
             ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
+            if (Button("Cancel"))
                 ImGui::CloseCurrentPopup();
             ImGui::EndPopup();
         }
@@ -2875,10 +3058,10 @@ void App::DeveloperPanel(Device &device, Session &session) {
         auto refresh = [&] { DevListApps(device.id); };
         if (panel.TimeToLoad(panel.appsLoaded))
             refresh();
-        if (ImGui::Button("Refresh"))
+        if (Button("Refresh"))
             refresh();
         ImGui::SameLine();
-        if (ImGui::Button("Install .ipa...")) {
+        if (Button("Install .ipa...")) {
             fs::path ipa = ChooseFile(L"iOS apps (*.ipa)\0*.ipa\0All files\0*.*\0");
             if (!ipa.empty()) {
                 panel.installStatus = "Starting the install of " + PathText(ipa.filename());
@@ -2911,7 +3094,7 @@ void App::DeveloperPanel(Device &device, Session &session) {
                 ImGui::TableNextColumn();
                 DimText(bundle);
                 ImGui::TableNextColumn();
-                if (ImGui::SmallButton("Open"))
+                if (SmallButton("Open"))
                     DevRequest(session, {{"cmd", "apps.launch"}, {"bundle", bundle}}, nullptr);
                 ImGui::PopID();
             }
@@ -2936,7 +3119,7 @@ void App::DeveloperPanel(Device &device, Session &session) {
         bool run = ImGui::InputTextWithHint("##command", "e.g. ls -la /var/mobile", &panel.command,
                                             ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
-        run |= ImGui::Button("Run");
+        run |= Button("Run");
         if (run && !panel.command.empty()) {
             panel.terminal += "# " + panel.command + "\n";
             panel.scrollTerminal = true;
@@ -2961,7 +3144,7 @@ void App::DeveloperPanel(Device &device, Session &session) {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 10);
         ImGui::InputTextWithHint("##filter", "filter", &panel.filter);
         ImGui::SameLine();
-        if (ImGui::Button("Clear"))
+        if (Button("Clear"))
             session.syslog.clear();
         ImGui::BeginChild("log", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar);
         for (const auto &line : session.syslog)
@@ -2989,7 +3172,7 @@ void App::DeveloperPanel(Device &device, Session &session) {
             ImGui::TextUnformatted("Connect with:");
             ImGui::TextColored(kAccent, "%s", ssh.c_str());
             ImGui::SameLine();
-            if (ImGui::SmallButton("Copy"))
+            if (SmallButton("Copy"))
                 ImGui::SetClipboardText(ssh.c_str());
             DimText("The default password is alpine (change it with passwd).");
         }
@@ -3001,40 +3184,36 @@ void App::DeveloperPanel(Device &device, Session &session) {
 }
 
 void App::ClosingOverlay() {
-    ImGui::OpenPopup("Closing");
-    if (ImGui::BeginPopupModal("Closing", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Shutting down %zu running device(s)...", sessions_.size());
-        if (ImGui::Button("Quit now (the devices will check their storage next time)")) {
+    ImGui::OpenPopup("Shutting Down");
+    if (BeginAlert("Shutting Down")) {
+        AlertText(sessions_.size() == 1 ? "Waiting for iOS to stop." : "Waiting for " + std::to_string(sessions_.size()) + " devices to stop.");
+        if (AlertButtons({{"Quit Now", Look::Danger}}) == 0)
             for (auto &[id, session] : sessions_)
                 session->Kill();
-        }
-        ImGui::EndPopup();
+        Tooltip("The devices will check their storage next time.");
+        EndAlert();
     }
 }
 
-// Asks before forcing off a device that is shutting down. It lives here rather than in Controls()
-// so that it goes away by itself if the device finishes shutting down meanwhile.
+// Asks before forcing off a device that is shutting down. It goes away by itself if the device
+// finishes shutting down meanwhile.
 void App::ForceOffOverlay() {
     auto found = sessions_.find(forceOffId_);
-    ImGui::OpenPopup("Force power off");
-    if (ImGui::BeginPopupModal("Force power off", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+    ImGui::OpenPopup("Force Power Off?");
+    if (BeginAlert("Force Power Off?")) {
         bool done = found == sessions_.end();
         if (!done) {
-            ImGui::TextUnformatted("Force power off this device?");
-            DimText("iOS will check its storage next time it starts.");
-            if (ImGui::Button("Force power off")) {
+            AlertText("iOS will check its storage next time it starts.");
+            const int clicked = AlertButtons({{"Cancel", Look::Glass}, {"Force Off", Look::Danger}});
+            if (clicked == 1)
                 found->second->ForceOff();
-                done = true;
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
-                done = true;
+            done = clicked >= 0;
         }
         if (done) {
             forceOffId_.clear();
             ImGui::CloseCurrentPopup();
         }
-        ImGui::EndPopup();
+        EndAlert();
     }
 }
 
@@ -3097,7 +3276,7 @@ void App::SaveSlot(Session &session, const std::string &name) {
 void App::SaveStatePopup(Session &session) {
     if (!ImGui::BeginPopup("Save state"))
         return;
-    if (ImGui::Button("Quick save", ImVec2(ImGui::GetFontSize() * 16, 0))) {
+    if (Button("Quick save", ImVec2(ImGui::GetFontSize() * 16, 0))) {
         SaveSlot(session, kQuickSlot);
         ImGui::CloseCurrentPopup();
     }
@@ -3157,7 +3336,7 @@ void App::SlotRow(const Device &device, const SaveState &slot, bool &changed) {
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::Dummy(ImVec2(box, box));
     ImDrawList *draw = ImGui::GetWindowDrawList();
-    draw->AddRectFilled(at, ImVec2(at.x + box, at.y + box), IM_COL32(22, 24, 28, 255), 4);
+    draw->AddRectFilled(at, ImVec2(at.x + box, at.y + box), IM_COL32(28, 30, 36, 255), 6);
     const Texture &picture = SlotPicture(slot);
     if (picture.id) {
         const bool turned = picture.width > picture.height;
@@ -3176,7 +3355,7 @@ void App::SlotRow(const Device &device, const SaveState &slot, bool &changed) {
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14);
         const bool done = ImGui::InputText("##rename", &slotName_, ImGuiInputTextFlags_EnterReturnsTrue);
         ImGui::SameLine();
-        if (ImGui::Button("Save") || done) {
+        if (Button("Save") || done) {
             try {
                 if (slotName_ != slot.name)
                     RenameSaveState(slot, slotName_);
@@ -3188,10 +3367,12 @@ void App::SlotRow(const Device &device, const SaveState &slot, bool &changed) {
             }
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+        if (Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false))
             renamingSlot_.clear();
     } else {
-        FontText(g_titleFont, SlotLabel(slot.name));
+        ImGui::PushFont(g_boldFont, 0);
+        ImGui::TextUnformatted(SlotLabel(slot.name).c_str());
+        ImGui::PopFont();
     }
     DimText(SlotTime(slot.savedAt) + "   " + FormatBytes(slot.bytes) + "   " + (slot.landscape ? "Landscape" : "Portrait"));
     const bool compatible = slot.engine == EngineVersion();
@@ -3215,7 +3396,7 @@ void App::SlotRow(const Device &device, const SaveState &slot, bool &changed) {
         ImGui::OpenPopup("delete");
     if (ImGui::BeginPopup("delete")) {
         ImGui::Text("Delete %s?", SlotLabel(slot.name).c_str());
-        if (ImGui::Button("Delete")) {
+        if (Button("Delete")) {
             try {
                 DeleteSaveState(slot);
             } catch (const std::exception &e) {
@@ -3225,7 +3406,7 @@ void App::SlotRow(const Device &device, const SaveState &slot, bool &changed) {
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel"))
+        if (Button("Cancel"))
             ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
@@ -3245,9 +3426,13 @@ void App::SaveStatesPopup() {
     const float font = ImGui::GetFontSize();
     ImGui::SetNextWindowSize(ImVec2(font * 34, font * 36), ImGuiCond_Appearing);
     CenterNextPopup();
-    if (!ImGui::BeginPopupModal("Save states", nullptr, ImGuiWindowFlags_NoSavedSettings))
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    const bool open = ImGui::BeginPopupModal("Save states", nullptr, ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoTitleBar);
+    ImGui::PopStyleVar();
+    if (!open)
         return;
-    DimText(device->name);
+    NavBar("Save States", device->name);
+    ImGui::BeginChild("body", ImVec2(0, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::BeginChild("slots", ImVec2(0, -ImGui::GetFrameHeightWithSpacing() - font * 0.5f));
     bool changed = false;
     uint64_t total = 0;
@@ -3258,7 +3443,7 @@ void App::SaveStatesPopup() {
     }
     if (slots_.empty()) {
         ImGui::Dummy(ImVec2(0, font));
-        ImGui::TextWrapped("No save states yet. While the device runs, the toolbar's Save state button or %s saves one.",
+        ImGui::TextWrapped("No save states yet. While the device runs, Save in the bar under it or %s saves one.",
                            settings_.Shortcut("F5").c_str());
     }
     ImGui::EndChild();
@@ -3269,9 +3454,11 @@ void App::SaveStatesPopup() {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - ButtonWidth("Close"));
     // Esc belongs to whatever is open inside the list, first.
     const bool canEscape = renamingSlot_.empty() && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
-    bool closed = ImGui::Button("Close") || (canEscape && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
+    bool closed = Button("Close") || (canEscape && ImGui::IsKeyPressed(ImGuiKey_Escape, false));
     ConfirmLoadPopup();
-    if (slotsFor_.empty()) {   // the load went ahead
+    const bool loading = slotsFor_.empty();   // the load went ahead
+    ImGui::EndChild();
+    if (loading) {
         closed = false;
         ImGui::CloseCurrentPopup();
     }
@@ -3306,17 +3493,15 @@ void App::AskLoad(const Device &device, const std::string &name) {
 void App::ConfirmLoadPopup() {
     if (askLoad_.name.empty())
         return;
-    if (!ImGui::IsPopupOpen("Load state"))
-        ImGui::OpenPopup("Load state");
-    CenterNextPopup();
-    if (!ImGui::BeginPopupModal("Load state", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    if (!ImGui::IsPopupOpen("Load State?"))
+        ImGui::OpenPopup("Load State?");
+    if (!BeginAlert("Load State?"))
         return;
-    ImGui::Text("Load %s, saved %s?", SlotLabel(askLoad_.name).c_str(), SlotTime(askLoad_.savedAt).c_str());
-    DimText("Your current progress will be lost.");
+    AlertText(SlotLabel(askLoad_.name) + ", saved " + SlotTime(askLoad_.savedAt) + ".\nYour current progress will be lost.");
+    const int clicked = AlertButtons({{"Cancel", Look::Glass}, {"Load", Look::Primary}});
     const bool enter = ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
-    const bool load = ImGui::Button("Load") || enter;
-    ImGui::SameLine();
-    const bool cancel = ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
+    const bool load = clicked == 1 || enter;
+    const bool cancel = clicked == 0 || ImGui::IsKeyPressed(ImGuiKey_Escape, false);
     if (load || cancel) {
         const SaveState slot = std::move(askLoad_);
         askLoad_ = {};
@@ -3328,7 +3513,7 @@ void App::ConfirmLoadPopup() {
                     LoadSlot(device, slot);
         }
     }
-    ImGui::EndPopup();
+    EndAlert();
 }
 
 // Replaces the device's state with a slot's. The engine can only restore as it starts, so a running
@@ -3375,14 +3560,12 @@ void App::InterruptedLoadPopup() {
     }
     if (!device)
         return;
-    if (!ImGui::IsPopupOpen("Load interrupted"))
-        ImGui::OpenPopup("Load interrupted");
-    CenterNextPopup();
-    if (!ImGui::BeginPopupModal("Load interrupted", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings))
+    if (!ImGui::IsPopupOpen("Load Interrupted"))
+        ImGui::OpenPopup("Load Interrupted");
+    if (!BeginAlert("Load Interrupted"))
         return;
-    ImGui::Text("Loading %s on %s didn't finish.", SlotLabel(name).c_str(), device->name.c_str());
-    DimText("Its storage was only partly copied, so it can't start until it's loaded again or erased.");
-    DimText("Erasing also deletes this device's save states.");
+    AlertText("Loading " + SlotLabel(name) + " on " + device->name + " didn't finish. Its storage was only partly copied, so it can't start until "
+              "it's loaded again or erased.\nErasing also deletes this device's save states.");
     bool usable = false;
     SaveState slot;
     try {
@@ -3392,12 +3575,13 @@ void App::InterruptedLoadPopup() {
     } catch (const std::exception &) {
         // the slot went, or an engine update left it behind: only Erase is left
     }
-    if (Button(("Load " + SlotLabel(name) + " again").c_str(), usable)) {
+    const auto buttons = std::vector<std::pair<std::string, Look>>{{"Later", Look::Glass}, {"Erase", Look::Danger}, {"Load Again", Look::Primary}};
+    const int clicked = AlertButtons(usable ? buttons : std::vector(buttons.begin(), buttons.end() - 1));
+    if (clicked >= 0)
         ImGui::CloseCurrentPopup();
+    if (clicked == 2) {
         LoadSlot(*device, slot);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Erase")) {
+    } else if (clicked == 1) {
         try {
             EraseDevice(*device);
             notice_ = device->name + " was erased.";
@@ -3405,14 +3589,10 @@ void App::InterruptedLoadPopup() {
             error_ = e.what();
         }
         interrupted_.erase(device->id);
-        ImGui::CloseCurrentPopup();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Later")) {
+    } else if (clicked == 0) {
         interrupted_.erase(device->id);
-        ImGui::CloseCurrentPopup();
     }
-    ImGui::EndPopup();
+    EndAlert();
 }
 
 // The save-state popups that can stand alone. Frame calls this while nothing else asks for attention.
@@ -3461,8 +3641,9 @@ void App::Toast() {
 // device (IOS_EMULATOR_UI_FULLSCREEN=1 also shows it fullscreen, IOS_EMULATOR_UI_LANDSCAPE=1 turns
 // it, IOS_EMULATOR_UI_DEVTOOLS=1 shows the developer tools without saving that,
 // IOS_EMULATOR_UI_EDITOR=1 opens the controls editor), IOS_EMULATOR_UI_PAGE=add
-// opens the Add Device page (IOS_EMULATOR_UI_PRODUCT=<product type>, e.g. iPhone3,1, goes straight to
-// that device's versions), IOS_EMULATOR_UI_DROP=<file> drops that file on the window after
+// opens the Add Device page (IOS_EMULATOR_UI_PRODUCT=<iPhone, iPod or iPad> goes straight to those models,
+// and =<product type>, e.g. iPhone3,1, to that device's versions), =settings and =help those pages,
+// IOS_EMULATOR_UI_DATA=<folder> picks a new data folder, IOS_EMULATOR_UI_DROP=<file> drops that file on the window after
 // IOS_EMULATOR_UI_DROP_AFTER seconds (default 1), and IOS_EMULATOR_UI_SHOT=<file.png> saves the
 // window after IOS_EMULATOR_UI_SHOT_AFTER seconds (default 5) and closes the app.
 // IOS_EMULATOR_UI_SLOTS=1 opens the selected device's save states, IOS_EMULATOR_UI_SAVE_AFTER=<s>
@@ -3589,39 +3770,25 @@ void SetFullscreen(HWND hwnd, bool on) {
     }
 }
 
-void SetupStyle(float scale) {
-    ImGuiStyle &style = ImGui::GetStyle();
-    ImGui::StyleColorsDark();
-    style.WindowRounding = 0;
-    style.ChildRounding = 6;
-    style.FrameRounding = 5;
-    style.PopupRounding = 6;
-    style.GrabRounding = 4;
-    style.FramePadding = ImVec2(10, 6);
-    style.ItemSpacing = ImVec2(8, 8);
-    style.WindowPadding = ImVec2(14, 14);
-    ImVec4 *colors = style.Colors;
-    colors[ImGuiCol_WindowBg] = ImVec4(0.12f, 0.13f, 0.15f, 1);
-    colors[ImGuiCol_ChildBg] = ImVec4(0, 0, 0, 0);
-    colors[ImGuiCol_Button] = ImVec4(0.22f, 0.24f, 0.28f, 1);
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.29f, 0.32f, 0.38f, 1);
-    colors[ImGuiCol_ButtonActive] = kAccent;
-    colors[ImGuiCol_Header] = ImVec4(0.20f, 0.30f, 0.48f, 1);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.22f, 0.25f, 0.30f, 1);
-    colors[ImGuiCol_FrameBg] = ImVec4(0.18f, 0.19f, 0.22f, 1);
-    colors[ImGuiCol_CheckMark] = kAccent;
-    style.ScaleAllSizes(scale);
+// The app's own log (the workers keep theirs) goes to <data>\logs\app.log. Called again when the data
+// folder changes. The file can be deleted while it's open, so the old folder can go.
+void OpenAppLog() {
+    static HANDLE log = nullptr;
+    static const bool redirected = GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN;   // to a console or a file
+    std::error_code ignored;
+    fs::create_directories(DataDir() / "logs", ignored);
+    if (log && log != INVALID_HANDLE_VALUE)
+        CloseHandle(log);
+    log = CreateFileW((DataDir() / "logs" / "app.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS,
+                      FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (!redirected)
+        SetStdHandle(STD_ERROR_HANDLE, log);
 }
 
 }  // namespace
 
 int RunUi() {
-    // The app's own log (the workers keep theirs) goes to <data>\logs\app.log.
-    fs::create_directories(DataDir() / "logs");
-    HANDLE log = CreateFileW((DataDir() / "logs" / "app.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
-                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) == FILE_TYPE_UNKNOWN)
-        SetStdHandle(STD_ERROR_HANDLE, log);
+    OpenAppLog();
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
 
     WNDCLASSEXW windowClass = {sizeof windowClass, CS_OWNDC, WindowProc, 0, 0, GetModuleHandleW(nullptr)};
@@ -3653,25 +3820,7 @@ int RunUi() {
     ImGui::CreateContext();
     ImGuiIO &io = ImGui::GetIO();
     io.IniFilename = nullptr;   // nothing to remember about window layout
-    // Segoe UI, with the icons of Segoe MDL2 Assets merged in; a large size for the version wheel,
-    // and Segoe UI Semibold for titles.
-    const fs::path fonts = "C:\\Windows\\Fonts";
-    if (fs::exists(fonts / "segoeui.ttf")) {
-        static const ImWchar text[] = {0x0020, 0x00FF, 0x2026, 0x2026, 0};   // Latin, and the ellipsis
-        io.Fonts->AddFontFromFileTTF(PathText(fonts / "segoeui.ttf").c_str(), 17.0f * scale, nullptr, text);
-        if (fs::exists(fonts / "segmdl2.ttf")) {
-            static const ImWchar icons[] = {0xE700, 0xE9FF, 0};
-            ImFontConfig merge;
-            merge.MergeMode = true;
-            merge.PixelSnapH = true;
-            merge.GlyphOffset = ImVec2(0, 3.0f * scale);   // MDL2 sits high next to Segoe UI's letters
-            g_icons = io.Fonts->AddFontFromFileTTF(PathText(fonts / "segmdl2.ttf").c_str(), 15.0f * scale, &merge, icons);
-        }
-        g_largeFont = io.Fonts->AddFontFromFileTTF(PathText(fonts / "segoeui.ttf").c_str(), 25.0f * scale);
-        const fs::path semibold = fs::exists(fonts / "seguisb.ttf") ? fonts / "seguisb.ttf" : fonts / "segoeui.ttf";
-        g_titleFont = io.Fonts->AddFontFromFileTTF(PathText(semibold).c_str(), 22.0f * scale);
-    }
-    SetupStyle(scale);
+    SetupTheme(scale);
     ImGui_ImplWin32_InitForOpenGL(hwnd);
     ImGui_ImplOpenGL3_Init();
 
@@ -3692,6 +3841,12 @@ int RunUi() {
             app.EnterFullscreen();
         if (EnvText("IOS_EMULATOR_UI_PAGE") == "add")
             app.ShowAddDevice();
+        if (EnvText("IOS_EMULATOR_UI_PAGE") == "settings")
+            app.ShowSettings();
+        if (EnvText("IOS_EMULATOR_UI_PAGE") == "help")
+            app.ShowHelp();
+        if (!EnvText("IOS_EMULATOR_UI_DATA").empty())
+            app.AskDataFolder(DataFolderFor(Widen(EnvText("IOS_EMULATOR_UI_DATA"))));
         if (!EnvText("IOS_EMULATOR_UI_PRODUCT").empty())
             app.ShowAddDevice(EnvText("IOS_EMULATOR_UI_PRODUCT"));
         if (EnvText("IOS_EMULATOR_UI_LANDSCAPE") == "1")
@@ -3742,7 +3897,7 @@ int RunUi() {
             }
             ImGui::Render();
             glViewport(0, 0, g_width, g_height);
-            glClearColor(0.12f, 0.13f, 0.15f, 1);
+            glClearColor(0.78f, 0.81f, 0.84f, 1);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             if (!shot.empty() && !shotTaken && (NowNs() - started) / 1e9 > shotAfter) {

@@ -1,52 +1,77 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- iPod touch (5th generation): front view, in tenths of a millimetre (58.6 x 123.4 mm body).
+<!-- iPod touch (5th generation): front view, in tenths of a millimetre (58.6 x 123.4 mm body). In slate.
      Device art for iOS Emulator (src/skin.h). Element ids it reads, matched up to the first ".":
        body          the outline of the device (pressed side buttons sink into it)
        screen        exactly the panel; the running device's picture covers it
        home, power, volume-up, volume-down   the buttons that work (only those this device has)
        glare         a faint reflection drawn over the picture
-     Everything else is decoration. Drawn with nanosvg: no filters, masks, clip paths, text or <use>. -->
+     Everything else is decoration. The rim is made of nested strokes, one for each step of the metal's
+     cross-section. Drawn with nanosvg: gradients in percentages or user space, no filters, masks, clip paths, text or "use". -->
 
-<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 706 1354" width="706" height="1354">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 706 1354" width="706" height="1354">
 <defs>
-<linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="646" y2="1294"><stop offset="0" stop-color="#4b4d52"/><stop offset="0.18" stop-color="#8b8d93"/><stop offset="0.36" stop-color="#64666b"/><stop offset="0.55" stop-color="#a0a2a8"/><stop offset="0.75" stop-color="#5a5c61"/><stop offset="1" stop-color="#7c7e84"/></linearGradient>
-<linearGradient id="btn-h" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#4b4d52"/><stop offset="0.18" stop-color="#8b8d93"/><stop offset="0.36" stop-color="#64666b"/><stop offset="0.55" stop-color="#a0a2a8"/><stop offset="0.75" stop-color="#5a5c61"/><stop offset="1" stop-color="#7c7e84"/></linearGradient>
-<linearGradient id="btn-v" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b4d52"/><stop offset="0.18" stop-color="#8b8d93"/><stop offset="0.36" stop-color="#64666b"/><stop offset="0.55" stop-color="#a0a2a8"/><stop offset="0.75" stop-color="#5a5c61"/><stop offset="1" stop-color="#7c7e84"/></linearGradient>
-<linearGradient id="glass" x1="0" y1="0" x2="0.35" y2="1"><stop offset="0" stop-color="#1d1e21"/><stop offset="0.5" stop-color="#101113"/><stop offset="1" stop-color="#08080a"/></linearGradient>
-<linearGradient id="panel" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#040405"/></linearGradient>
-<radialGradient id="home-dish" cx="0.5" cy="0.42" r="0.6"><stop offset="0" stop-color="#0b0b0c"/><stop offset="0.75" stop-color="#151517"/><stop offset="1" stop-color="#26262a"/></radialGradient>
-<radialGradient id="lens" cx="0.4" cy="0.4" r="0.6"><stop offset="0" stop-color="#28324a"/><stop offset="0.5" stop-color="#0c0f18"/><stop offset="1" stop-color="#030304"/></radialGradient>
-<linearGradient id="grille" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#050506"/><stop offset="1" stop-color="#2a2b2f"/></linearGradient>
-<linearGradient id="sheen" x1="0" y1="0" x2="0.9" y2="0.55"><stop offset="0" stop-color="#ffffff" stop-opacity="0.09"/><stop offset="0.45" stop-color="#ffffff" stop-opacity="0.025"/><stop offset="0.46" stop-color="#ffffff" stop-opacity="0"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
-<linearGradient id="shine" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.10"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+<linearGradient id="light" gradientUnits="userSpaceOnUse" x1="60" y1="60" x2="646" y2="1294"><stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="0.22" stop-color="#ffffff" stop-opacity="0.08"/><stop offset="0.45" stop-color="#000000" stop-opacity="0.16"/><stop offset="0.62" stop-color="#ffffff" stop-opacity="0.22"/><stop offset="0.8" stop-color="#000000" stop-opacity="0.2"/><stop offset="1" stop-color="#000000" stop-opacity="0.34"/></linearGradient>
+<linearGradient id="glass" x1="0%" y1="0%" x2="30%" y2="100%"><stop offset="0" stop-color="#1b1c1f"/><stop offset="0.35" stop-color="#101114"/><stop offset="1" stop-color="#0a0a0c"/></linearGradient>
+<linearGradient id="panel" x1="0%" y1="0%" x2="40%" y2="100%"><stop offset="0" stop-color="#0d0e11"/><stop offset="1" stop-color="#040405"/></linearGradient>
+<linearGradient id="btn-h" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#1b1c1f"/><stop offset="0.25" stop-color="#6d7077"/><stop offset="0.55" stop-color="#4b4d53"/><stop offset="1" stop-color="#1a1b1d"/></linearGradient>
+<linearGradient id="btn-v" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0" stop-color="#1b1c1f"/><stop offset="0.25" stop-color="#6d7077"/><stop offset="0.55" stop-color="#4b4d53"/><stop offset="1" stop-color="#1a1b1d"/></linearGradient>
+<linearGradient id="sheen" gradientUnits="userSpaceOnUse" x1="73" y1="73" x2="420.2" y2="677"><stop offset="0" stop-color="#ffffff" stop-opacity="0.17"/><stop offset="0.5" stop-color="#ffffff" stop-opacity="0.07"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.03"/></linearGradient>
+<linearGradient id="dish" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#020203"/><stop offset="0.55" stop-color="#131316"/><stop offset="1" stop-color="#2b2c31"/></linearGradient>
+<linearGradient id="dish-rim" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#000000"/><stop offset="0.5" stop-color="#1d1e21"/><stop offset="1" stop-color="#5a5c63"/></linearGradient>
+<linearGradient id="dish-icon" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#8a8c93"/><stop offset="1" stop-color="#c9cbd1"/></linearGradient>
+<radialGradient id="dish-glow" cx="50%" cy="102%" r="62%"><stop offset="0" stop-color="#ffffff" stop-opacity="0.16"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></radialGradient>
+<radialGradient id="lens" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#0a0d16"/><stop offset="0.35" stop-color="#1c2748"/><stop offset="0.6" stop-color="#0b0e18"/><stop offset="0.8" stop-color="#23262e"/><stop offset="1" stop-color="#050506"/></radialGradient>
+<linearGradient id="glare-fill" gradientUnits="userSpaceOnUse" x1="103.5" y1="234.5" x2="402.9" y2="677"><stop offset="0" stop-color="#ffffff" stop-opacity="0.09"/><stop offset="1" stop-color="#ffffff" stop-opacity="0.02"/></linearGradient>
 </defs>
 <g id="shadow">
-<rect x="18" y="32" width="670" height="1318" rx="130" ry="130" fill="#000000" fill-opacity="0.045"/>
-<rect x="24" y="38" width="658" height="1306" rx="124" ry="124" fill="#000000" fill-opacity="0.045"/>
-<rect x="30" y="44" width="646" height="1294" rx="118" ry="118" fill="#000000" fill-opacity="0.045"/>
-<rect x="36" y="50" width="634" height="1282" rx="112" ry="112" fill="#000000" fill-opacity="0.045"/>
-<rect x="42" y="56" width="622" height="1270" rx="106" ry="106" fill="#000000" fill-opacity="0.045"/>
-<rect x="48" y="62" width="610" height="1258" rx="100" ry="100" fill="#000000" fill-opacity="0.045"/>
-<rect x="54" y="68" width="598" height="1246" rx="94" ry="94" fill="#000000" fill-opacity="0.045"/>
+<rect x="34" y="54" width="638" height="1286" rx="114" ry="114" fill="#101828" fill-opacity="0.034"/>
+<rect x="37.33" y="57.33" width="631.33" height="1279.33" rx="110.67" ry="110.67" fill="#101828" fill-opacity="0.034"/>
+<rect x="40.67" y="60.67" width="624.67" height="1272.67" rx="107.33" ry="107.33" fill="#101828" fill-opacity="0.034"/>
+<rect x="44" y="64" width="618" height="1266" rx="104" ry="104" fill="#101828" fill-opacity="0.034"/>
+<rect x="47.33" y="67.33" width="611.33" height="1259.33" rx="100.67" ry="100.67" fill="#101828" fill-opacity="0.034"/>
+<rect x="50.67" y="70.67" width="604.67" height="1252.67" rx="97.33" ry="97.33" fill="#101828" fill-opacity="0.034"/>
+<rect x="54" y="74" width="598" height="1246" rx="94" ry="94" fill="#101828" fill-opacity="0.034"/>
+<rect x="57.33" y="77.33" width="591.33" height="1239.33" rx="90.67" ry="90.67" fill="#101828" fill-opacity="0.034"/>
+<rect x="60.67" y="80.67" width="584.67" height="1232.67" rx="87.33" ry="87.33" fill="#101828" fill-opacity="0.034"/>
 </g>
-<g id="power"><rect x="470" y="50" width="100" height="30" rx="10" ry="10" fill="url(#btn-v)" stroke="#000000" stroke-opacity="0.35" stroke-width="1.5"/><rect x="484" y="52" width="72" height="3" rx="1.5" ry="1.5" fill="#ffffff" fill-opacity="0.35"/></g>
-<g id="volume-up"><rect x="50" y="282" width="30" height="92" rx="14" ry="14" fill="url(#btn-h)" stroke="#000000" stroke-opacity="0.35" stroke-width="1.5"/><rect x="52" y="296" width="3" height="64" rx="1.5" ry="1.5" fill="#ffffff" fill-opacity="0.35"/></g>
-<g id="volume-down"><rect x="50" y="396" width="30" height="92" rx="14" ry="14" fill="url(#btn-h)" stroke="#000000" stroke-opacity="0.35" stroke-width="1.5"/><rect x="52" y="410" width="3" height="64" rx="1.5" ry="1.5" fill="#ffffff" fill-opacity="0.35"/></g>
-<rect x="60" y="60" width="586" height="1234" rx="88" ry="88" id="body" fill="url(#rim)"/>
-<rect x="62.5" y="62.5" width="581" height="1229" rx="85.5" ry="85.5" id="rim.edge" fill="none" stroke="#ffffff" stroke-opacity="0.4" stroke-width="2"/>
-<rect x="71.5" y="71.5" width="563" height="1211" rx="76.5" ry="76.5" id="rim.seam" fill="#000000" fill-opacity="0.55"/>
-<rect x="73" y="73" width="560" height="1208" rx="75" ry="75" id="face" fill="url(#glass)"/>
-<rect x="75" y="75" width="556" height="1204" rx="73" ry="73" id="face.edge" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
-<rect x="73" y="73" width="560" height="1208" rx="75" ry="75" id="face.sheen" fill="url(#sheen)"/>
-<circle id="camera.ring" cx="353" cy="147" r="14" fill="#1c1d20"/>
+<g id="volume-up">
+<rect x="51" y="282" width="30" height="92" rx="6.6" ry="6.6" fill="url(#btn-h)" stroke="#000000" stroke-opacity="0.55" stroke-width="1.6"/>
+<rect x="52.4" y="288.6" width="2.6" height="78.8" rx="1.3" ry="1.3" fill="#ffffff" fill-opacity="0.55"/>
+</g>
+<g id="volume-down">
+<rect x="51" y="396" width="30" height="92" rx="6.6" ry="6.6" fill="url(#btn-h)" stroke="#000000" stroke-opacity="0.55" stroke-width="1.6"/>
+<rect x="52.4" y="402.6" width="2.6" height="78.8" rx="1.3" ry="1.3" fill="#ffffff" fill-opacity="0.55"/>
+</g>
+<g id="power">
+<rect x="470" y="51" width="100" height="30" rx="6.6" ry="6.6" fill="url(#btn-v)" stroke="#000000" stroke-opacity="0.55" stroke-width="1.6"/>
+<rect x="476.6" y="52.4" width="86.8" height="2.6" rx="1.3" ry="1.3" fill="#ffffff" fill-opacity="0.55"/>
+</g>
+<rect id="body" x="60" y="60" width="586" height="1234" rx="88" ry="88" fill="#94979f"/>
+<rect id="rim" x="60.72" y="60.72" width="584.56" height="1232.56" rx="87.28" ry="87.28" fill="none" stroke="#2c2d31" stroke-width="2.14"/>
+<rect id="rim" x="62.17" y="62.17" width="581.67" height="1229.67" rx="85.83" ry="85.83" fill="none" stroke="#494a50" stroke-width="2.14"/>
+<rect id="rim" x="63.61" y="63.61" width="578.78" height="1226.78" rx="84.39" ry="84.39" fill="none" stroke="#5f6268" stroke-width="2.14"/>
+<rect id="rim" x="65.06" y="65.06" width="575.89" height="1223.89" rx="82.94" ry="82.94" fill="none" stroke="#757880" stroke-width="2.14"/>
+<rect id="rim" x="66.5" y="66.5" width="573" height="1221" rx="81.5" ry="81.5" fill="none" stroke="#94979f" stroke-width="2.14"/>
+<rect id="rim" x="67.94" y="67.94" width="570.11" height="1218.11" rx="80.06" ry="80.06" fill="none" stroke="#878991" stroke-width="2.14"/>
+<rect id="rim" x="69.39" y="69.39" width="567.22" height="1215.22" rx="78.61" ry="78.61" fill="none" stroke="#595b61" stroke-width="2.14"/>
+<rect id="rim" x="70.83" y="70.83" width="564.33" height="1212.33" rx="77.17" ry="77.17" fill="none" stroke="#3e4045" stroke-width="2.14"/>
+<rect id="rim" x="72.28" y="72.28" width="561.44" height="1209.44" rx="75.72" ry="75.72" fill="none" stroke="#242528" stroke-width="2.14"/>
+<rect id="rim.light" x="60" y="60" width="586" height="1234" rx="88" ry="88" fill="url(#light)"/>
+<rect id="gasket" x="71.4" y="71.4" width="563.2" height="1211.2" rx="76.6" ry="76.6" fill="#000000" fill-opacity="0.8"/>
+<rect id="face" x="73" y="73" width="560" height="1208" rx="75" ry="75" fill="url(#glass)"/>
+<path id="face.sheen" d="M73,749.48 L73,148 C73,106.75 106.75,73 148,73 L521,73 Z" fill="url(#sheen)"/>
+<rect id="face.edge" x="74.2" y="74.2" width="557.6" height="1205.6" rx="73.8" ry="73.8" fill="none" stroke="#ffffff" stroke-opacity="0.13" stroke-width="1.6"/>
+<circle id="camera.ring" cx="353" cy="147" r="15" fill="#17181b" stroke="#2d2f35" stroke-width="1.4"/>
 <circle id="camera" cx="353" cy="147" r="11" fill="url(#lens)"/>
-<circle id="camera.glint" cx="349.7" cy="143.7" r="2.75" fill="#ffffff" fill-opacity="0.3"/>
-<rect x="96.5" y="227.5" width="513" height="899" rx="2" ry="2" id="lcd" fill="#060607" stroke="#232428" stroke-opacity="0.7" stroke-width="1.5"/>
+<circle id="camera.glint" cx="349.48" cy="143.26" r="2.2" fill="#cfe0ff" fill-opacity="0.75"/>
+<circle id="camera.glint" cx="356.3" cy="150.52" r="1.32" fill="#8fa8ff" fill-opacity="0.45"/>
+<rect id="lcd" x="96.5" y="227.5" width="513" height="899" rx="2" ry="2" fill="#050506" stroke="#24252a" stroke-width="1.4"/>
 <rect id="screen" x="103.5" y="234.5" width="499" height="885" fill="url(#panel)"/>
 <g id="home">
-<circle cx="353" cy="1207" r="47" fill="url(#home-dish)" stroke="#3b3b40" stroke-width="2.5"/>
-<circle cx="353" cy="1207" r="44" fill="none" stroke="#000000" stroke-opacity="0.6" stroke-width="2"/>
-<rect x="337.02" y="1191.02" width="31.96" height="31.96" rx="6.58376" ry="6.58376" fill="none" stroke="#8c8c92" stroke-width="3.008"/>
+<circle cx="353" cy="1207" r="48" fill="url(#dish-rim)"/>
+<circle cx="353" cy="1207" r="45" fill="url(#dish)"/>
+<circle cx="353" cy="1207" r="45" fill="url(#dish-glow)"/>
+<rect x="336.68" y="1190.68" width="32.64" height="32.64" rx="6.85" ry="6.85" fill="none" stroke="url(#dish-icon)" stroke-width="3.26"/>
 </g>
-<path id="glare" d="M103.5,234.5 L562.58,234.5 L103.5,783.2 Z" fill="url(#shine)" fill-opacity="0.5"/>
+<path id="glare" d="M103.5,703.43 L103.5,234.5 L414.05,234.5 Z" fill="url(#glare-fill)"/>
 </svg>

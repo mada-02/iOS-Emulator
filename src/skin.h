@@ -42,6 +42,17 @@ struct SkinLayout {
     Orientation orientation = Orientation::Portrait;
 };
 
+// A picture from resources\<name>.svg as an OpenGL texture `height` pixels tall, made once for each
+// height. 0 if it can't be read. `aspect` gets its width over its height.
+unsigned SvgTexture(const std::string &name, int height, float *aspect = nullptr);
+
+// What a stopped device shows on its glass, between two points of the window: the lock screen of its
+// iOS version (one of resources\wallpapers, the time and the date), with `slider` written on the
+// slider, whose knob is `slide` of the way (0 to 1). Too small to read, it's the wallpaper alone.
+void DrawLockScreen(ImDrawList *draw, ImVec2 min, ImVec2 max, const std::string &version, const std::string &slider, float slide = 0);
+// The slider's knob at rest, and how far it can go to the right.
+void LockSlider(ImVec2 min, ImVec2 max, ImVec2 &knobMin, ImVec2 &knobMax, float &travel);
+
 class Skin {
 public:
     // The art for a board ("n72ap"), loaded once. nullptr if its SVG is missing or unreadable.

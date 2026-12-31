@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Show the folder. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+<defs>
+<linearGradient id="b" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#ffd873"/><stop offset="1" stop-color="#d99a17"/></linearGradient>
+<linearGradient id="g" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0" stop-color="#fff3bd"/><stop offset="0.5" stop-color="#ffdc6b"/><stop offset="1" stop-color="#f3b52c"/></linearGradient>
+</defs>
+<ellipse cx="32" cy="58.5" rx="21" ry="3.6" fill="#000000" fill-opacity="0.16"/>
+<path d="M7,15 Q7,11 11,11 H24 L29,16.5 H51 Q55,16.5 55,20.5 V50 H7 Z" fill="url(#b)" stroke="#8a5d06" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M13,26 H60 L54,52.5 Q53.5,55 51,55 H9.5 Q6.5,55 7.2,52 Z" fill="url(#g)" stroke="#8a5d06" stroke-width="2.2" stroke-linejoin="round"/>
+<path d="M15.5,29 H56" stroke="#ffffff" stroke-opacity="0.75" stroke-width="2" fill="none"/>
+</svg>
