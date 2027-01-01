@@ -1,6 +1,8 @@
 # iOS Emulator
 
-Runs classic iPhone OS and iOS (1.0 to 7.1) on Windows: the iPod touch, iPhone 3GS, iPhone 4 and iPad,
+![Example Screenshot](example.png)
+
+Runs classic iPhone OS and iOS (1.0 to 9.3.6) on Windows: the iPod touch, iPhone 3GS, iPhone 4 and iPad,
 and experimentally the iPhone 4S, iPad 2, iPod touch 5 and iPad mini, emulated with [qemu-ios](https://github.com/blake-lucas/qemu-ios). Devices can be **jailbroken with Cydia**
 when they're prepared, and the app exposes the device to developers: its whole filesystem, a root
 terminal, app installs, the system log and SSH, so tweaks can be built and tested without the hardware.
