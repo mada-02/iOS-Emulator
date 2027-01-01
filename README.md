@@ -2,7 +2,7 @@
 
 ![Example Screenshot](example.png)
 
-Runs classic iPhone OS and iOS (1.0 to 9.3.6) on Windows: the iPod touch, iPhone 3GS, iPhone 4 and iPad,
+Runs classic iPhone OS and iOS (1.0 to 9.3.6) on Windows: the iPod touch, original iPhone, iPhone 3GS, iPhone 4 and iPad,
 and experimentally the iPhone 4S, iPad 2, iPod touch 5 and iPad mini, emulated with [qemu-ios](https://github.com/blake-lucas/qemu-ios). Devices can be **jailbroken with Cydia**
 when they're prepared, and the app exposes the device to developers: its whole filesystem, a root
 terminal, app installs, the system log and SSH, so tweaks can be built and tested without the hardware.
@@ -70,8 +70,11 @@ and offers to load again or erase, since the device can't start with half of its
 Moving the mouse brings up controls for volume, Home, Sleep/Wake, Rotate and leaving fullscreen; they
 fade out a few seconds after the mouse stops.
 
+**Installing apps and packages**: drop an `.ipa` on the window while a device runs to install it on that
+device, or a `.deb` if the device is jailbroken. A `.deb` whose dependencies are missing is removed again.
+
 **Typing**: tap a text field in iOS, then type in the box under the device. The text goes straight
-into the field through `it_typein`, a small library the guest tools load into every app (iOS 3 to 7),
+into the field through `it_typein`, a small library the guest tools load into every app (iOS 3 to 9),
 so any character works and Enter acts as Return. With the keyboard in **Typing** mode (in Settings),
 what you type while a device is on screen (characters, Backspace and Enter) goes to iOS the same way,
 and the shortcuts above take Ctrl (Ctrl+H for Home, Ctrl with the arrow keys to tilt, and so on).
@@ -139,7 +142,9 @@ These devices have Apple's A5 chip, and they're marked **Experimental**. On the 
 all of them but 7.0, where it's untried. The other versions are listed but untried. Jailbreaking is checked on
 6.1.3, 7.1.2, 8.4.1 and 9.3.6, without Substrate (so no tweaks) from iOS 7 on. iOS 9.3.6 is slow, and its first
 starts take several minutes each. The iPad 2, iPod touch 5 and iPad mini have 6.1.3, 7.1.2, 8.4.1 and 9.3.5
-(9.3.6 on the iPad 2 CDMA and both iPad minis with a modem), all checked. The iPads come in their Wi-Fi, GSM and CDMA
+(9.3.6 on the iPad 2 CDMA and both iPad minis with a modem), all checked. Jailbreaking is checked on those
+versions too, with the same limit on tweaks, except on the 2012 iPad 2 and, for the models with a modem, on
+7.1.2 and 8.4.1. The iPads come in their Wi-Fi, GSM and CDMA
 models. Phone networks aren't emulated, so the last two say "Searching..." and use Wi-Fi.
 The details are in [notes/iphone-4s](notes/iphone-4s/README.md) and [notes/other-a5](notes/other-a5/README.md).
 
@@ -261,7 +266,9 @@ iOS-Emulator.exe (the window)                 iOS-Emulator.exe --worker (one per
 | `src/worker.cpp` | The worker process: runs the engine, sound, commands, typing (through `it_typein`) |
 | `src/engine.cpp` | The engine's C API and each board's boot command line |
 | `src/services.cpp` | Developer services over USB (libimobiledevice) |
+| `src/ipa.cpp` | Reads an `.ipa` before it's sent to iOS: the iOS version it needs, its unpacked size |
 | `src/proxy.cpp` | The guest's web proxy (OpenSSL) |
+| `src/recorder.cpp` | Records the screen and sound to an `.mp4` (Media Foundation) |
 | `src/firmware.cpp` | The firmware catalog, downloads and firmwarekit |
 | `src/library.cpp` | Devices on disk |
 | `src/snapshot.cpp` | Save states: saving a running machine and carrying on from it, and quick test runs |
@@ -275,17 +282,17 @@ iOS-Emulator.exe (the window)                 iOS-Emulator.exe --worker (one per
 `downloads\` (IPSWs) and `logs\` (`app.log`, `worker-*.log`, `usbmuxd-*.log`, `firmwarekit.log`).
 `settings.json` always stays in `%LOCALAPPDATA%\iOS-Emulator`. A save state
 holds `machine.state`, a copy of `state\`, `thumbnail.png` and `slot.json`. Screenshots go to
-`Pictures\iOS-Emulator`.
+`Pictures\iOS-Emulator`, and recordings to `Videos\iOS-Emulator`.
 
 ## To be added
 
 * Linux, macOS, Android, modern iOS ports
 * Wayback machine support
-* Deep gaming functionality and controller support
+* Deep gaming functionality
 * Stability fixes for experimental iOS and devices
 * Newer devices
 * Full engine optimization
-* Jailbreaking on experimental devices and iOS, along with jailbreak a device that wasn't jailbroken on setup
+* Substrate (tweaks) on iOS 7 and later, and jailbreaking a device that wasn't jailbroken on setup
 * Upgrading iOS from an older version
 * And more!
 
