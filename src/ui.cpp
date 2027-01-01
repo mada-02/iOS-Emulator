@@ -59,6 +59,7 @@ struct Settings {
     bool headphones = false;   // route sound to the headphone jack
     bool muted = false;
     bool smooth = true;        // smooth scaling of the screen (off: sharp pixels)
+    bool fullscreenBar = true; // moving the mouse in fullscreen brings up the bar of buttons
     bool tilt = true;          // arrow keys tilt the device
     KeyboardMode keyboard = KeyboardMode::Typing;
     KeyboardMode beforeControls = KeyboardMode::Typing;   // the mode F2 goes back to
@@ -90,6 +91,7 @@ struct Settings {
             headphones = j.value("headphones", headphones);
             muted = j.value("muted", muted);
             smooth = j.value("smooth", smooth);
+            fullscreenBar = j.value("fullscreenBar", fullscreenBar);
             tilt = j.value("tilt", tilt);
             const KeyboardMode old = j.value("sendKeys", false) ? KeyboardMode::Typing : keyboard;   // before the modes
             keyboard = ModeNamed(j.value("keyboard", ""), old);
@@ -109,6 +111,7 @@ struct Settings {
                   {"headphones", headphones},
                   {"muted", muted},
                   {"smooth", smooth},
+                  {"fullscreenBar", fullscreenBar},
                   {"tilt", tilt},
                   {"keyboard", kKeyboardModes[int(keyboard)]},
                   {"beforeControls", kKeyboardModes[int(beforeControls)]},
@@ -1673,7 +1676,8 @@ void App::FullscreenView(Session &session) {
                ImVec2(viewport->Pos.x + (viewport->Size.x - size.x) / 2, viewport->Pos.y + (viewport->Size.y - size.y) / 2),
                size, orientation);
     ImGui::End();
-    FullscreenControls(session);   // a window of its own, so it sits over the screen
+    if (settings_.fullscreenBar)
+        FullscreenControls(session);   // a window of its own, so it sits over the screen
     HardwareKeys(session);
 }
 
@@ -2231,6 +2235,8 @@ void App::SettingsPage() {
     Heading("Display");
     BeginList("display");
     changed |= SwitchRow("Smooth scaling", settings_.smooth, "Off, the screen's pixels stay sharp.");
+    changed |= SwitchRow("Show buttons in fullscreen", settings_.fullscreenBar,
+                         "Moving the mouse brings up a bar with Home, volume and more. Off, use the keyboard: F11 or Esc leaves fullscreen.");
     EndList();
     if (changed)
         settings_.Save();

@@ -68,7 +68,8 @@ and offers to load again or erase, since the device can't start with half of its
 
 **Fullscreen** (the button or F11) shows only the device's screen, as large as the monitor allows.
 Moving the mouse brings up controls for volume, Home, Sleep/Wake, Rotate and leaving fullscreen; they
-fade out a few seconds after the mouse stops.
+fade out a few seconds after the mouse stops. **Show buttons in fullscreen** in Settings turns them off; the
+keys still work, and F11 or Esc leaves fullscreen.
 
 **Installing apps and packages**: drop an `.ipa` on the window while a device runs to install it on that
 device, or a `.deb` if the device is jailbroken. A `.deb` whose dependencies are missing is removed again.
